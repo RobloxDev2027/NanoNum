@@ -1,188 +1,296 @@
 # NanoNum
 
-**NanoNum v2.6.3** — a performance-oriented number library for Roblox Luau, designed for simulator economies, large-number progression, number formatting, serialization, and exact decimal workflows.
+**High-performance, buffer-based numerical engine for Roblox Luau.**
 
-> **Repository status (December 2026):** This repository was empty when this documentation was created. The v2.6.3 source and test harnesses were evaluated separately and have **not** yet been committed here. Upload the matching `NanoNum` ModuleScript before using the examples below. The numbers in this README are historical benchmark observations, not promises for every device or workload.
+![NanoNum version](https://img.shields.io/badge/version-3.0.0-blue)
+![Language](https://img.shields.io/badge/language-Luau-00A2FF)
+![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
-## Overview
+NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-NanoNum exposes a broad numerical API covering:
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.0.0
 
-- **Core arithmetic:** `add`, `sub`, `mul`, `div`, `pow`, `sqrt`, `compare`, plus comparison predicates.
-- **Construction and conversion:** `fromNumber`, `fromString`, `fromScientific`, `fromLog10`, `toNumber`, `toString` and others.
-- **Exact workflows:** `fromStringExact`, `addExact`, `subExact`, `mulExact`, `divExact`, `powIntExact`, and `compareExact`. Exact operations have distinct costs and limitations from ordinary floating-point operations.
-- **Formatting:** standard, scientific, engineering, extended, hybrid, metric, alphabetic and other display formats.
-- **Specialized operations:** geometric-series/economy calculations, logarithms, factorial/gamma/beta, hyper-layer functions, and LB codec functions.
-- **Fast paths:** the `raw` API and typed `fast` arithmetic variants (for example `fast.addNN`, `fast.addBB`).
+> v3.0.0 is available in the repository. The accompanying verification report establishes native Luau CLI results; Roblox Studio performance, live DataStore migration and production behavior still require validation.
 
-These are APIs observed in the v2.6.3 benchmark. Consult the actual source for complete signatures, supported input types, return types, precision guarantees, and error handling. Some large-number operations represent magnitudes approximately rather than preserving every significant digit.
+## Contents
+
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [What's new in v3.0.0](#whats-new-in-v300)
+- [API guide](#api-guide)
+- [Precision and numerical range](#precision-and-numerical-range)
+- [Performance](#performance)
+- [Verification](#verification)
+- [Storage and migration](#storage-and-migration)
+- [Contributing](#contributing)
 
 ## Installation
 
-1. Add the **matching v2.6.3** `NanoNum` ModuleScript to **ReplicatedStorage**.
-2. Require it from a server script or LocalScript:
+1. Open [NanoNum.lua](NanoNum.lua) and copy the source.
+2. Create a ModuleScript named `NanoNum` in `ReplicatedStorage` in Roblox Studio.
+3. Paste the source into that ModuleScript and require it from your script.
+
+No external modules are required. NanoNum uses Luau's buffer APIs and includes strict typing, native code generation and optimization directives.
+
+## Quick start
 
 ```luau
 --!strict
 --!optimize 2
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local NanoNum = require(ReplicatedStorage:WaitForChild("NanoNum"))
+local NanoNum = require(game:GetService("ReplicatedStorage"):WaitForChild("NanoNum"))
 
-local a = NanoNum.fromNumber(1250)
-local b = NanoNum.fromNumber(250)
-local total = NanoNum.add(a, b)
-print(NanoNum.toString(total))
+local balance = NanoNum.new("1e1000")
+local reward = NanoNum.new("5e999")
+local total = NanoNum.add(balance, reward)
+
+print(NanoNum.formatScientific(total, 2))
+print(NanoNum.gt(total, balance))
+print(NanoNum.VERSION)
 ```
 
-### Simple usage
+Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.0.0
+
+| Area | Improvement |
+| --- | --- |
+| Arithmetic | Direct paired-f64 paths, faster buffer comparison and optimized geometric series calculations |
+| Parsing | Rejects embedded NUL bytes, bounds recursive expressions and handles long decimal coefficients more safely |
+| Caching | Retains hot entries across isolated misses; exposes cache counters and an explicit reset |
+| Formatting | Corrects scientific rounding, suffix transitions and grouped-number carry; adds grouped and percent formats |
+| Game economy | Adds arithmetic-series purchase estimation and bulk purchases |
+| API | Ten additional callable entries, including `new`, `average`, `compareBB` and `neq` |
+| Compatibility | Retains binary format 6, EN+ conversions, LB3 and explicit legacy LB2 decoding |
+| Maintainability | Consolidates duplicate decoding and string adapters while retaining existing public API types |
+
+The update favors correctness and measured improvements over changing existing storage formats. Some workloads, notably parsing, are slower in the reported CLI benchmark.
+
+## API guide
+
+The following is a practical overview, not an exhaustive signature reference. See the exported types and implementations in [NanoNum.lua](NanoNum.lua).
+
+### Construction, conversion and inspection
+
+| Function | Purpose |
+| --- | --- |
+| `new(value)`, `compile(value)` | Convert a supported value into a NanoNum buffer |
+| `fromNumber(value)`, `fromString(value, suffixType?)` | Construct from native numbers or text |
+| `fromScientific(mantissa, exponent)`, `fromLog10(exponent, negative?)` | Construct using scientific or logarithmic coordinates |
+| `fromLayer`, `fromLayerLog10`, `fromLayerLog10Log10` | Construct promoted layered values |
+| `toNumber(value)`, `toNumberSafe(value)` | Convert to a native number, using the safe variant when native representation matters |
+| `toString(value)`, `toEN(value)`, `toENPlus(value)` | Convert to text or EN representations |
+| `fromEN`, `fromENPlus`, `tryFromEN` | Import supported EN representations |
+| `components(buffer)`, `inspect(buffer)` | Inspect the numerical record |
+| `bitLength(buffer)`, `byteLength(buffer)` | Inspect storage size |
+| `engineInfo()` | Inspect engine version and capabilities |
+
+### Arithmetic, comparison and utilities
+
+| Category | Selected functions |
+| --- | --- |
+| Arithmetic | `add`, `sub`, `mul`, `div`, `pow`, `mulAdd`, `reciprocal` |
+| Comparison | `compare`, `compareBB`, `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `approxEq` |
+| Classification | `isFinite`, `isNaN`, `isInfinite`, `isZero`, `isInteger`, `sign` |
+| Rounding | `floor`, `ceil`, `trunc`, `round`, `frac`, `mod`, `divmod` |
+| Bounds | `abs`, `neg`, `min`, `max`, `clamp` |
+| Exponential math | `sqrt`, `cbrt`, `root`, `log10`, `ln`, `log2`, `exp`, `pow10` |
+| Aggregates | `sum`, `product`, `mean`, `average`, `geometricMean`, `harmonicMean` |
+| Advanced math | `factorial`, `gamma`, `beta`, `tetrate`, `tetrate10`, `slog`, `iteratedExp10`, `iteratedLog10` |
+
+### Number formatting
 
 ```luau
---!strict
---!optimize 2
+local value = NanoNum.new(1234567.89)
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local NanoNum = require(ReplicatedStorage:WaitForChild("NanoNum"))
-
-local coins = NanoNum.fromString("1e30")
-local reward = NanoNum.fromString("5e28")
-local balance = NanoNum.add(coins, reward)
-print(NanoNum.formatScientific(balance))
-print(NanoNum.compare(balance, coins) > 0)
+print(NanoNum.formatStandard(value, 2))
+print(NanoNum.formatScientific(value, 2))
+print(NanoNum.formatEngineering(value, 2))
+print(NanoNum.formatGrouped(value, 2))
+print(NanoNum.formatPercent(0.125, 2))
 ```
 
-For significant-digit-sensitive accounting or exact decimal values, use the exact-number APIs with their documented types instead of assuming ordinary number operations are arbitrary precision. Test persistence encoding round trips and invalid input behavior before deploying.
+Supported suffix-format names for `format(value, decimalPlaces?, suffixType?)`:
 
-## Roblox Studio performance — v2.6.3
+`standard` · `extended` · `hybrid` · `alphabetic` · `metric` · `exponent` · `scientific` · `engineering` · `roman` · `romanextended`
 
-The following figures come from a **user-supplied Roblox Studio Output log** for NanoNum v2.6.3. These are measurements on that test setup, **not** independently verified benchmarks on other machines.
+Additional helpers include `formatGrouped`, `formatPercent`, `formatTime`, `formatClock`, `parseTime`, `formatRate`, `formatBytes`, `formatOrdinal` and `formatSigned`. Formatting is intended for display, not lossless storage.
 
-| Property | Result |
-| --- | ---: |
-| Public callable exports covered | 262 / 262 |
-| Benchmark cases completed | 309 / 309 |
-| Calls measured per case | 100,000 |
-| Samples per case | 5 |
-| Reported total measured calls | 30,900,000 |
-| Reported benchmark runtime | 21.005 s |
-| Benchmark case runtime failures | 0 |
+### Simulator and incremental-game economies
 
-**Method:** reported *mean gross time per call* in nanoseconds or microseconds; warmup, yielding and Output printing excluded from the timed loop. Mean and median can differ substantially when an outlier sample occurs. The Studio log also contained unrelated plugin/asset/network warnings; therefore “0 failures” applies to benchmark cases only, not to the entire Studio session.
+```luau
+local cash = NanoNum.new(1000)
+local count, cost, remaining = NanoNum.bulkBuyGeometric(cash, 10, 1.15, 0)
 
-### Common operations
+print(NanoNum.toString(count))
+print(NanoNum.formatStandard(cost, 2))
+print(NanoNum.formatStandard(remaining, 2))
 
-| API / input path | Mean | Median |
+local arithmeticCount, arithmeticCost, arithmeticRemaining = NanoNum.bulkBuyArithmetic(100, 10, 5)
+```
+
+- **Geometric growth:** `geometricCost`, `geometricSeries`, `nextGeometricCost`, `maxAffordableGeometric`, `bulkBuyGeometric`.
+- **Arithmetic growth:** `arithmeticSeries`, `maxAffordableArithmetic`, `bulkBuyArithmetic`.
+- **Progression curves:** `compound`, `softcap`, `inverseSoftcap`, `diminishingReturns`, `inverseDiminishingReturns`.
+
+The arithmetic purchasing API expects finite nonnegative cash and price step, and a positive first price. Invalid parameters yield NaN. Verify purchases using the same pricing model and keep authoritative balances and purchase validation on the server.
+
+### Fast paths and raw arithmetic
+
+Use the typed `fast` namespace when input types are known. The suffixes identify number (N), buffer (B) and string (S) operand paths. For example:
+
+```luau
+local a = NanoNum.new(1250)
+local b = NanoNum.new(250)
+
+local total = NanoNum.fast.addBB(a, b)
+local nativeInputs = NanoNum.fast.addNN(1250, 250)
+local order = NanoNum.compareBB(total, nativeInputs)
+```
+
+The frozen `raw` API exposes opaque numerical triples, useful for computation-heavy loops that do not need a buffer result after every operation.
+
+```luau
+local a1, a2, a3 = NanoNum.raw.fromNumber(1250)
+local b1, b2, b3 = NanoNum.raw.fromNumber(250)
+local c1, c2, c3 = NanoNum.raw.add(a1, a2, a3, b1, b2, b3)
+local total = NanoNum.raw.encode(c1, c2, c3)
+```
+
+Keep all three components together and encode at the boundary. Treat returned buffers as immutable; `new(buffer)` can reuse the supplied buffer.
+
+### Cache management
+
+```luau
+local entries, hits, misses, evictions = NanoNum.parseCacheInfo()
+NanoNum.clearParseCache()
+```
+
+The bounded parser cache stores immutable byte strings and returns independent buffers. A full cache retains hot entries across isolated misses and clears after sustained eligible misses. Large scans can still be unfavorable; precompile constants for tight loops.
+
+## Precision and numerical range
+
+NanoNum separates range from significant-digit precision:
+
+| Representation | Intended use |
+| --- | --- |
+| Compact signed integer records | Efficient storage of small and safe-range integers |
+| Native binary64 records | Preserve finite Luau numbers on numerical round-trip |
+| Logarithmic and layered coordinates | Represent magnitudes beyond native floating-point range |
+| ExactDecimal | Explicit decimal-string arithmetic where preserving significant digits matters |
+
+Finite integers through 2^53 − 1 are within the native safe integer range. The layered engine supports layer, log-layer and double-log-layer coordinates, each with a configured coordinate ceiling of 1e308. These are coordinate limits, **not** guarantees that every nearby value or decimal digit at those magnitudes is distinguishable.
+
+Ordinary arithmetic remains approximate where floating-point or promoted representations require it. Negative zero canonicalizes to zero. Check finiteness and compare values before converting huge numbers to native numbers.
+
+### Exact decimal arithmetic
+
+```luau
+local a = NanoNum.fromStringExact("0.1")
+local b = NanoNum.fromStringExact("0.2")
+local sum = NanoNum.addExact(a, b)
+
+print(NanoNum.formatExact(sum))
+
+local rounded = NanoNum.roundExact(sum, 2, "halfEven")
+```
+
+Other exact functions include `subExact`, `mulExact`, `divExact`, `powIntExact`, `compareExact`, `sumExact` and exact exponent operations.
+
+The decimal record includes sign, digit string, exponent string and an optional `Approximate` flag. Preserve that flag and do not mix ordinary and exact arithmetic as if they had identical guarantees. Exact division defaults to 40 digits and caps precision at 10,000 digits; exact addition limits alignment shifts to 100,000. Significant-digit rounding supports 1–100,000 digits with `halfAway`, `halfEven` or `towardZero`.
+
+## Performance
+
+The following are **native Luau CLI** benchmark medians from the v3.0.0 candidate verification report, compared with v2.7.0. Lower is better.
+
+| Operation | v2.7.0 | v3.0.0 | Latency change |
+| --- | ---: | ---: | ---: |
+| `fromNumber` | 86.64 ns | 71.10 ns | −17.9% |
+| `toNumber` | 31.76 ns | 27.10 ns | −14.7% |
+| `add` | 92.92 ns | 88.62 ns | −4.6% |
+| `sub` | 96.85 ns | 84.38 ns | −12.9% |
+| `mul` | 99.13 ns | 83.07 ns | −16.2% |
+| `div` | 93.61 ns | 84.97 ns | −9.2% |
+| `compare` | 62.22 ns | 36.35 ns | −41.6% |
+| `eq` | 82.53 ns | 58.20 ns | −29.5% |
+| Geometric series | 752.39 ns | 147.98 ns | −80.3% |
+| Scientific formatting | 61.86 ns | 65.71 ns | +6.2% |
+| Warm parsing | 106.73 ns | 117.62 ns | +10.2% |
+| Streaming parsing | 147.72 ns | 158.38 ns | +7.2% |
+| Mixed arithmetic | 217.07 ns | 207.92 ns | −4.2% |
+
+**Method:** Luau CLI at optimization level 2; four warmup batches and 20 measured batches of 50,000 calls per operation; alternating baseline/candidate order; checksum consumption included. Binary arithmetic benchmarks used paired f64 buffers. Series pricing used 50 terms at a ratio of 1.05. These are repeat-run medians, not universal worst-case bounds or Roblox Studio timings. Earlier measurements varied, and no performance advantage over other libraries is established.
+
+### Memory and source size
+
+| Measurement | v2.7.0 | v3.0.0 candidate |
 | --- | ---: | ---: |
-| `raw.compare` | 35.78 ns | 34.96 ns |
-| `raw.add` | 39.17 ns | 39.11 ns |
-| `compare` | 48.18 ns | 48.07 ns |
-| `fromString` (baseline input) | 81.06 ns | 79.54 ns |
-| `fast.addNN` | 109.56 ns | 109.89 ns |
-| `fromNumber` | 112.08 ns | 112.57 ns |
-| `div` | 122.58 ns | 121.39 ns |
-| `sub` | 126.85 ns | 129.72 ns |
-| `add` | 127.67 ns | 131.49 ns |
-| `mul` | 147.39 ns | 146.29 ns |
-| `pow` | 170.44 ns | 171.70 ns |
-| `formatScientific` | 395.19 ns | 385.82 ns |
-| `formatStandard` | 411.37 ns | 410.37 ns |
-| `format` | 473.17 ns | 475.15 ns |
-| `bulkBuyGeometric` | 640.14 ns | 643.81 ns |
+| Source lines | 7,654 | 7,254 |
+| CLI compiled binary | 479,012 B | 471,745 B |
+| Sampled mixed-workload heap high | 6,395 KiB | 6,212 KiB |
+| Heap after forced collection | 1,826 KiB | 1,826 KiB |
 
-### Input-sensitive paths
+Memory figures are whole-VM samples from one million mixed iterations, not allocation counts or instantaneous peak measurements.
 
-| API / workload | Mean |
-| --- | ---: |
-| `fromNumber` (small integer) | 74.53 ns |
-| `fromNumber` (wide integer) | 140.89 ns |
-| `fromString` (suffix) | 80.51 ns |
-| `fromString` (scientific finite) | 86.83 ns |
-| `fromString` (huge scientific) | 2.209 µs |
-| `fromString` (long exponent) | 6.782 µs |
-| `add` (buffers) | 226.85 ns |
-| `add` (huge buffers) | 1.183 µs |
-| `add` (strings) | 578.62 ns |
-| `mul` (buffers) | 259.88 ns |
-| `mul` (strings) | 601.48 ns |
-| `compare` (huge buffers) | 728.43 ns |
-| `formatScientific` (huge) | 568.35 ns |
+## Verification
 
-### Exact arithmetic and serialization
+The v3.0.0 candidate's separately recorded CLI verification reported:
 
-| API / workload | Mean |
-| --- | ---: |
-| `addExact` (baseline) | 2.130 µs |
-| `mulExact` (baseline) | 2.658 µs |
-| `divExact` (baseline) | 5.423 µs |
-| `powIntExact` (baseline) | 6.696 µs |
-| `addExact` (101-digit operands) | 8.612 µs |
-| `mulExact` (101-digit operands) | 14.186 µs |
-| `divExact` (101-digit operands) | 15.366 µs |
-| `packMany` | 2.848 µs |
-| `unpackMany` | 3.055 µs |
-| `tryUnpackMany` | 3.131 µs |
-| `digitCount` | 1.490 µs |
-
-### Interpreting benchmark numbers
-
-- These are **specific measured paths**, not per-function worst-case upper bounds or an instruction-count guarantee.
-- Comparisons between number/buffer/string variants are **not** apples-to-apples unless inputs and representations are controlled.
-- Some samples were noisy: `fast.compareNN` had a 643.51 ns mean versus 34.59 ns median; `fast.compareBN` had a 584.64 ns mean versus 129.28 ns median. For regressions, compare stable medians and rerun in a quiet Studio session.
-- Small differences below the measurement variance should not be treated as meaningful improvements.
-- No comparison against competing Roblox libraries is established by these measurements.
-
-## Precision and correctness testing
-
-A separately performed **native-Luau** extended test for v2.6.3 reported:
-
-| Test property | Recorded result |
-| --- | ---: |
-| Checks | 84,905,513 |
-| Test categories | 144 / 144 |
-| Mismatches reported | 0 |
-| Runtime | 65.059 seconds |
-
-The test covered ordinary arithmetic, floating-point comparison and conversion, large-exponent edge cases, NaN/Infinity handling, buffer serialization, hyper-layer conversion, and selected exact decimal operations. Independent reference integer/fraction values were used for some exact-decimal fixtures.
-
-**Scope limitation:** zero reported mismatches demonstrates only that the sampled inputs passed the harness's expected-value and tolerance checks. It does **not** prove formal arbitrary precision for all operations, error-free floating-point results, or correctness over all possible magnitudes. This is a native-Luau result, **not** a completed 84.9-million-check Roblox Studio precision run. Retest on the exact source revision being shipped.
-
-## Reproducing speed measurements
-
-1. Open Roblox Studio and use the exact v2.6.3 module.
-2. Add a dedicated benchmark Script to `ServerScriptService`.
-3. Run a warmup, then at least five samples per case using `os.clock()`, without logging inside the timed section.
-4. Use constant, representative workloads; keep number, string, and buffer paths separate.
-5. Report mean, median, fastest sample, sample size, machine details, Studio version, and test date.
-6. Repeat in a quiet server session and compare equivalent inputs and module revisions.
-
-The original full-coverage speed harness tested 309 cases across 262 exports and reported the numbers above. The reproducible source harness and full result log should be checked into `benchmarks/` with the matching tested module before presenting the suite as CI-backed.
-
-## Optimization targets (proposals, not measured improvements)
-
-| Operation | Observed Studio mean | Candidate target |
+| Suite | Assertions | Failures |
 | --- | ---: | ---: |
-| `fromNumber` | 112.08 ns | 80 ns |
-| `add` | 127.67 ns | 90 ns |
-| `add` (buffers) | 226.85 ns | 150 ns |
-| `fromString` (huge scientific) | 2.209 µs | 1.0 µs |
-| `packMany` | 2.848 µs | 1.5 µs |
-| `unpackMany` | 3.055 µs | 1.5 µs |
-| `divExact` | 5.423 µs | 3.0 µs |
-| `powIntExact` | 6.696 µs | 4.0 µs |
-| `format` | 473.17 ns | 300 ns |
-| `digitCount` | 1.490 µs | 500 ns |
+| Precision (144 categories) | 84,905,513 | 0 |
+| Regression | 6,009,423 | 0 |
+| Streaming, truncation, bit isolation and LB3 | 6,984,414 | 0 |
+| Decimal rounding and loss flags | 12,000 | 0 |
+| New APIs, rounding, purchasing and LB parity | 623,604 | 0 |
+| **Total** | **98,534,954** | **0** |
 
-Any optimization should preserve documented behavior and precision. Rerun correctness, allocations/GC, latency percentiles, and representative workloads after each code change. Avoid changing numerical semantics solely to hit performance targets.
+The report also records a successful strict-analysis run, compatibility checks for prior API types, 282 callable entries across the module, fast and raw namespaces, and a separate 10,000-case Python Decimal comparison.
 
-## Versioning and contribution status
+Approximate tests used a relative tolerance of 2e-12 and huge-coordinate tests used a 1e-9 absolute log10 tolerance. These sampled results are not a proof of universal correctness or arbitrary precision. The QA report and harnesses were evaluated separately; they are not presented as repository CI results, and the published source should be retested on its exact revision.
 
-- **Documented/tested version:** v2.6.3
-- **Source code:** not yet published in this repository at the time of this README's creation.
-- **License:** not specified; do not assume redistribution rights until a LICENSE is added.
-- **Public API details:** verify exported signatures in the exact matching source revision.
+Historical v2.6.3 measurements are preserved in the [previous README](https://github.com/RobloxDev2027/NanoNum/blob/37042b36a4dbc43c3fda5d8c4c5029bee8fc425c/README.md).
 
-Contributions should include reproducible Lua/Luau tests, a baseline, full benchmark methodology and clearly identified behavior changes. Do not report “precision verified” without stating oracle, tolerance, and coverage.
+## Storage and migration
+
+### Binary format 6
+
+```luau
+local values = {NanoNum.new(1250), NanoNum.new("1e500")}
+local packed, totalBits = NanoNum.packMany(values)
+local ok, decoded = NanoNum.tryUnpackMany(packed, #values, totalBits)
+
+if ok and decoded then
+    print(NanoNum.toString(decoded[1]))
+end
+```
+
+- Preserve the record count and total bit count when storing packed data.
+- Validate untrusted records using `validateRecord` or checked unpacking.
+- Use an appropriate binary-safe transport encoding for persistence.
+- Format 6 remained compatible on tested v2.7.0 records; no new save header is required.
+- The regular parser now rejects embedded NUL, input longer than 65,536 bytes, and expressions exceeding 64 nested parser calls. Convert valid oversized legacy text offline before rollout.
+
+### Leaderboards
+
+```luau
+local value = NanoNum.new("1e1000")
+local code = NanoNum.lbencode(value)
+local decoded = NanoNum.lbdecode(code)
+```
+
+LB3 encodes numerical values into quantized leaderboard codes. Use `lbencodeChecked`, `lbdecodeChecked`, `isLBCode` and `lbinfo` for diagnostics and validation. `lbdecodeV2` remains available for legacy LB2 codes.
+
+Leaderboard encodings are not authoritative balances and may lose detail. Test ordering, quantization, and OrderedDataStore compatibility with representative data before deployment. Back up existing data and verify migrations outside production first.
+
+## Contributing
+
+Please include reproducible inputs, exact source revision, expected behavior and actual results with bug reports. For optimization proposals, provide comparable benchmarks, correctness checks and memory measurements rather than timing alone.
+
+Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [source](NanoNum.lua).
+
+**License:** No LICENSE file has been verified in the repository; do not assume permission to redistribute or relicense the source.
 
 ---
 
-*Benchmark inputs and timing values are historical records supplied in the user's test log. Updated results should always identify the NanoNum revision and environment.*
+NanoNum v3.0.0 · Roblox Luau · Performance, numerical range and compact storage.
