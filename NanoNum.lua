@@ -1,7 +1,7 @@
 --!strict
 --!native
 --!optimize 2
--- NanoNum v2.6.3 - raw arithmetic, compact integer and logarithm codecs, economy math.
+-- NanoNum v3.0.0 - full-range EN+, checked bit streams, precision and performance.
 -- One standalone ModuleScript. Binary buffer format 6 remains compatible.
 
 export type EngineInfo = {
@@ -42,6 +42,26 @@ export type RawAPI = {
 }
 export type NanoNumAPI = {
 	raw: RawAPI,
+	new: (MathValue) -> buffer,
+	average: (MathValueArray) -> buffer,
+	compareBB: (buffer, buffer) -> number,
+	neq: (MathValue, MathValue) -> boolean,
+	clearParseCache: () -> (),
+	parseCacheInfo: () -> (number, number, number, number),
+	formatGrouped: (MathValue, number?) -> string,
+	formatPercent: (MathValue, number?) -> string,
+	maxAffordableArithmetic: (MathValue, MathValue, MathValue) -> buffer,
+	bulkBuyArithmetic: (MathValue, MathValue, MathValue) -> (buffer, buffer, buffer),
+	toENPlus: (MathValue) -> ENPlus,
+	fromENPlus: (ENPlus) -> buffer,
+	tryFromEN: (any) -> (boolean, buffer?),
+	lbdecodeEN: (number) -> ENPlus,
+	lbencodeEN: (ENPlus) -> number,
+	writeBufferAt: (buffer, number, buffer) -> number?,
+	readBufferAt: (buffer, number, number?) -> (buffer?, number?),
+	validateRecord: (buffer) -> boolean,
+	roundExact: (ExactDecimal, number, ExactRounding?) -> ExactDecimal,
+	sumExact: ({ExactDecimal}) -> ExactDecimal,
 	mulAdd: (MathValue, MathValue, MathValue) -> buffer,
 	fromStringExact: (string) -> ExactDecimal,
 	formatExact: (ExactDecimal, number?) -> string,
@@ -237,8 +257,10 @@ export type NanoNumAPI = {
 
 local NanoNum: {[string]: any} = {}
 
-export type MathValue = number | string | buffer
 export type EN = {number}
+export type ENPlus = EN
+export type MathValue = number | string | buffer | EN
+export type ExactRounding = "halfAway" | "halfEven" | "towardZero"
 export type MathBinaryOperation = "add" | "sub" | "mul" | "div" | "pow"
 export type MathCompareOperation = "compare" | "eq" | "lt" | "lte" | "gt" | "gte"
 export type BindOperation = MathBinaryOperation | "compare"
@@ -277,8 +299,8 @@ export type BoundBinaryResult = buffer | number
 export type BoundBinaryFunction = (MathValue, MathValue) -> BoundBinaryResult
 export type BoundUnaryFunction = (MathValue) -> BoundBinaryResult
 NanoNum.RAW_VERSION = 1
-NanoNum.TYPECHECK_VERSION = 3
-NanoNum.VERSION = "2.6.3"
+NanoNum.TYPECHECK_VERSION = 4
+NanoNum.VERSION = "3.0.0"
 NanoNum.REGISTER_SCOPE_VERSION = 6
 NanoNum.MAX_LAYER = 1e308
 NanoNum.MAX_LAYER_LOG10 = 1e308
@@ -286,9 +308,9 @@ NanoNum.MAX_LAYER_LOG10_LOG10 = 1e308
 NanoNum.MAX_HYPER_LAYER_LOG10 = NanoNum.MAX_LAYER_LOG10_LOG10
 NanoNum.NORMAL_SIGNIFICAND_BITS = 16
 NanoNum.SCALAR_SIGNIFICAND_BITS = 14
-NanoNum.PARSER_VERSION = 14
-NanoNum.NOTATION_VERSION = 24
-NanoNum.PERF_VERSION = 24
+NanoNum.PARSER_VERSION = 15
+NanoNum.NOTATION_VERSION = 25
+NanoNum.PERF_VERSION = 25
 NanoNum.PATH_VERSION = 6
 NanoNum.DEFAULT_PATH = 0
 NanoNum.MATH_SCOPE_VERSION = 10
@@ -297,26 +319,27 @@ NanoNum.MATH_CLEANUP_VERSION = 17
 NanoNum.CALL_VERSION = 12
 NanoNum.DIRECT_CALL_VERSION = 12
 NanoNum.BIND_VERSION = 7
-NanoNum.COMPILE_VERSION = 7
+NanoNum.COMPILE_VERSION = 8
 NanoNum.MATH_PERF_VERSION = 19
 NanoNum.MATH_PATH_VERSION = 10
 NanoNum.MATH_DEFAULT_PATH = 0
-NanoNum.MATH_CORRECTNESS_VERSION = 43
+NanoNum.MATH_CORRECTNESS_VERSION = 44
 NanoNum.TETRATION_VERSION = 10
 NanoNum.SLOG_VERSION = 6
 NanoNum.GAMMA_VERSION = 7
-NanoNum.MATH_SAFETY_VERSION = 18
+NanoNum.MATH_SAFETY_VERSION = 19
 NanoNum.BINARY_FORMAT_VERSION = 6
+NanoNum.BIT_STREAM_API_VERSION = 1
 NanoNum.CANONICAL_VERSION = 5
 NanoNum.RANGE_PROMOTION_VERSION = 2
 NanoNum.POWER_VERSION = 4
 NanoNum.CANONICAL_API_VERSION = 2
-NanoNum.EN_VERSION = 3
+NanoNum.EN_VERSION = 4
 NanoNum.SCIENTIFIC_API_VERSION = 6
 NanoNum.FAST_UNARY_VERSION = 4
 NanoNum.COMPACT_KERNEL_VERSION = 10
 NanoNum.HYPER_LAYER_VERSION = 1
-NanoNum.STRING_PARSER_VERSION = 8
+NanoNum.STRING_PARSER_VERSION = 10
 NanoNum.INLINE_MATH_VERSION = 3
 NanoNum.COLD_FALLBACK_VERSION = 1
 NanoNum.REGISTER_FRAME_VERSION = 2
@@ -411,7 +434,7 @@ NanoNum.TIME_VERSION = 4
 NanoNum.UTILITY_FORMAT_VERSION = 11
 NanoNum.FORMAT_SCOPE_VERSION = 15
 NanoNum.UTILITY_SCOPE_VERSION = 2
-NanoNum.PACK_SCOPE_VERSION = 3
+NanoNum.PACK_SCOPE_VERSION = 4
 NanoNum.LB_SCOPE_VERSION = 2
 NanoNum.ROMAN_CLASSICAL_MAX = 3999
 NanoNum.ROMAN_EXTENDED_MAX = SAFE_INTEGER
@@ -584,7 +607,10 @@ local function readScalarAtFast(data: buffer, bitOffset: number): (number, numbe
 	if expCode > SCALAR_EXP_MAX + SCALAR_EXP_BIAS then error("NanoNum: invalid scalar exponent code") end
 	local mantCode: number = bufferReadBits(data, bitOffset + 1 + SCALAR_EXP_BITS, SCALAR_MANT_BITS)
 	local exponent = expCode - SCALAR_EXP_BIAS
-	return decodeMantissa(mantCode, SCALAR_MANT_MAX) * (10 ^ exponent), bitOffset + SCALAR_APPROX_BITS
+	local mantissa = decodeMantissa(mantCode, SCALAR_MANT_MAX)
+	local value = if exponent == -324 then (mantissa * 1e-308) * 1e-16 else mantissa * (10 ^ exponent)
+	if value == huge then error("NanoNum: overflowing legacy structural scalar") end
+	return value, bitOffset + SCALAR_APPROX_BITS
 end
 local function readExactF64At(data: buffer, bitOffset: number): number
 	if band(bitOffset, 7) == 0 then
@@ -751,18 +777,24 @@ local function encodeInteger(magnitude: number, negative: boolean): buffer
 	return data
 end
 function NanoNum.fromNumber(value: number): buffer
-	if value>=128 and value<32768 and value==floor(value) then
+	if value~=floor(value) and value==value then
+		local out=bufferCreate(9)
+		bufferWriteU8(out,0,255)
+		bufferWriteF64(out,1,value)
+		return out
+	end
+	if value>=128 and value<32768 then
 		local out=bufferCreate(3)
 		buffer.writeu8(out,0,515-countlz(value)*16)
 		buffer.writeu16(out,1,value*2)
 		return out
 	end
-	if value>=0 and value<128 and value==floor(value) then
+	if value>=0 and value<128 then
 		local tiny=bufferCreate(1)
 		bufferWriteU8(tiny,0,value*2)
 		return tiny
 	end
-	if value>=4398046511104 and value<=SAFE_INTEGER and value==floor(value) then
+	if value>=4398046511104 and value<=SAFE_INTEGER then
 		-- The header and first 18 payload bits occupy one aligned word.
 		local high=floor(value*(1/262144))
 		local low=value-high*262144
@@ -1179,13 +1211,14 @@ end
 		if exponentLog10 == nil or exponentLog10 ~= exponentLog10 then return nil, nil, false end
 		return 2, min(max(exponentLog10, 0), NanoNum.MAX_LAYER_LOG10_LOG10), true
 	end
-	local parseStringRange: (string, number, number, SuffixName?) -> buffer
+	local parseStringRange: (string, number, number, SuffixName?, number) -> buffer
 	local function finishParsed(result: buffer, negative: boolean, reciprocal: boolean): buffer
 		if reciprocal then result = NanoNum.reciprocal(result) end
 		if negative then result = NanoNum.neg(result) end
 		return result
 	end
-	parseStringRange = function(text: string, first: number, last: number, suffixType: SuffixName?): buffer
+	parseStringRange = function(text: string, first: number, last: number, suffixType: SuffixName?, nesting: number): buffer
+		if nesting>64 then return makeSpecial(SPECIAL_NAN) end
 		first, last = trimRange(text, first, last)
 		if first > last then return makeSpecial(SPECIAL_NAN) end
 		local negative: boolean = false
@@ -1264,7 +1297,7 @@ end
 					if wraps and depth == 0 then exponentFirst = p + 1; exponentLast = last - 1 end
 				end
 				if exponentFirst <= exponentLast then
-					local exponentValue = parseStringRange(text, exponentFirst, exponentLast, suffixType)
+					local exponentValue = parseStringRange(text, exponentFirst, exponentLast, suffixType,nesting+1)
 					return finishParsed(NanoNum.pow10(exponentValue), negative, reciprocal)
 				end
 			end
@@ -1378,7 +1411,7 @@ end
 				end
 			end
 			if repeated > 0 and p <= last then
-				local seed = parseStringRange(text, p, last, suffixType)
+				local seed = parseStringRange(text, p, last, suffixType,nesting+1)
 				local result = NanoNum.iteratedExp10(seed, repeated)
 				return finishParsed(result, negative, reciprocal)
 			end
@@ -1464,101 +1497,11 @@ end
 		return makeSpecial(SPECIAL_NAN)
 	end
 
-	-- NanoNum v2.4.1: replace function NanoNum.fromString in the ORIGINAL parser closure.
-	-- Fast path: ordinary ASCII scientific inputs with large exponents.
-	-- No helper functions, NanoNum.* method dispatch, string.sub or temporary string allocations
-	-- on the huge-number path. Complex cases preserve the original parser.
-	-- Uses existing lexical locals: toNumber, byte, log10, abs, huge, floor,
-	-- bufferCreate, bufferWriteBits, bufferWriteU8, bufferWriteF64,
-	-- parseStringRange, and (for rare fast-path edge cases) the original fallback.
 	function NanoNum.fromString(value: string, suffixType: SuffixName?): buffer
-		local n = #value
-		-- Only scan scientific candidates. Native numeric parsing remains available below.
-		-- Inline scan of the mantissa, decimal position, and exponent avoids substring allocation.
-		local pos = 1
-		local negative = false
-		local firstByte = n > 0 and byte(value, 1) or 0
-		if firstByte == 45 or firstByte == 43 then
-			negative = firstByte == 45
-			pos = 2
-		end
-		local mantissa = 0
-		local digitCount = 0
-		local fractionalDigits = 0
-		local decimalSeen = false
-		local valid = pos <= n
-		local ePos = 0
-		while valid and pos <= n do
-			local c = byte(value, pos)
-			if c >= 48 and c <= 57 then
-				digitCount += 1
-				-- Avoid accumulated precision loss from very long mantissas.
-				if digitCount > 15 then valid = false; break end
-				mantissa = mantissa * 10 + (c - 48)
-				if decimalSeen then fractionalDigits += 1 end
-			elseif c == 46 and not decimalSeen then
-				decimalSeen = true
-			elseif (c == 101 or c == 69) and digitCount > 0 then
-				ePos = pos
-				break
-			else
-				valid = false
-				break
-			end
-			pos += 1
-		end
-		if valid and ePos ~= 0 and ePos < n then
-			pos = ePos + 1
-			local exponentNegative = false
-			local c = byte(value, pos)
-			if c == 45 or c == 43 then
-				exponentNegative = c == 45
-				pos += 1
-			end
-			if pos <= n then
-				local exponent = 0
-				local exponentValid = true
-				for i = pos, n do
-					c = byte(value, i)
-					if c < 48 or c > 57 then exponentValid = false; break end
-					exponent = exponent * 10 + (c - 48)
-					if exponent > 100000000000000 then exponentValid = false; break end
-				end
-				if exponentValid then
-					if exponentNegative then exponent = -exponent end
-					-- Avoid changing ordinary finite input semantics, including small
-					-- scientific values that tonumber() rounds exactly.
-					if exponent > 308 or exponent < -324 then
-						if mantissa == 0 then
-							local out = bufferCreate(1)
-							bufferWriteU8(out, 0, 0)
-							return out
-						end
-						local coordinate = exponent + log10(mantissa) - fractionalDigits
-						-- Avoid very long mantissa/exponent rounding edge cases.
-						if coordinate == coordinate and coordinate ~= huge and coordinate ~= -huge
-							and (coordinate > 308.25471555991675 or coordinate < -323.3062153431158) then
-							return makeLog(coordinate, negative)
-						end
-					end
-				end
-			end
-		end
-
-		-- Retain your original fast finite path and all complex-format behavior.
-		local direct = toNumber(value)
-		if direct ~= nil and direct == direct and direct ~= huge and direct ~= -huge then
-			if direct ~= 0 then return NanoNum.fromNumber(direct) end
-			local scientific = false
-			for i = 1, n do
-				local c = byte(value, i)
-				if c == 101 or c == 69 then scientific = true; break end
-			end
-			if not scientific then return NanoNum.fromNumber(0) end
-		end
-		return parseStringRange(value, 1, n, suffixType)
+		local direct=toNumber(value)
+		if direct and abs(direct)<huge and (direct~=0 or not find(value,"[eE]")) then return encodeNumber(direct) end
+		return parseStringRange(value,1,#value,suffixType,0)
 	end
-
 end)()
 -- Display-only precision sidecar. Existing format-6 buffer bytes are unchanged.
 -- Weak keys avoid retaining buffers after callers release them.
@@ -1588,8 +1531,16 @@ local function parseNonNative(value: string, suffixType: SuffixName?, direct: nu
 	end
 
 	-- Exact decimal exponents with >15 digits are kept as source text for display.
-	local mant, exp = string.match(value, "^([+-]?%d+%.?%d*)[eE]([+-]?%d+)$")
-	if mant ~= nil and exp ~= nil then
+	-- Split at literal separators before validating. Adjacent optional digit
+	-- runs previously backtracked quadratically on long malformed inputs.
+	local function decimal(part: string): boolean
+		return find(part,"^[+-]?%d+$")~=nil or find(part,"^[+-]?%d+%.%d*$")~=nil
+	end
+	local mark=find(value,"[eE]")
+	if not mark then return legacyFromString(value,suffixType) end
+	local mant,exp=sub(value,1,mark-1),sub(value,mark+1)
+	if not decimal(mant) then return legacyFromString(value,suffixType) end
+	if find(exp,"^[+-]?%d+$") then
 		local coefficient = tonumber(mant)
 		local exponentValue = tonumber(exp)
 		if coefficient and exponentValue and exponentValue>308 and exponentValue<=1e14 and #exp<=15 and #mant<=16 and abs(coefficient)>=10 and not find(mant,".",1,true) then
@@ -1614,8 +1565,9 @@ local function parseNonNative(value: string, suffixType: SuffixName?, direct: nu
 	end
 	-- Accept compressed scientific input, e.g. 2e1.5e32, using approximate
 	-- exponent arithmetic; metadata preserves the original display coefficient.
-	local cm, ce, power = string.match(value, "^([+-]?%d+%.?%d*)[eE]([+-]?%d+%.?%d*)[eE]%+?(%d+)$")
-	if cm ~= nil and ce ~= nil and power ~= nil then
+	local cm=mant
+	local ce,power=string.match(exp,"^([^eE]+)[eE]%+?(%d+)$")
+	if ce and power and decimal(ce) then
 		local m, c, pow = tonumber(cm), tonumber(ce), tonumber(power)
 		if m ~= nil and c ~= nil and pow ~= nil and m ~= 0 and c > 0 and pow <= 307 then
 			local exponent = c * 10 ^ pow
@@ -1631,111 +1583,156 @@ end
 -- Probe for repetition before caching. One-pass imports stay on the
 -- scanner. Cache immutable bytes only and clear in batches to avoid churn.
 do
-local encoded: {[string]: string}={}
-local probe=""
-local countdown,size=0,0
-local function parseString(value: string, suffixType: SuffixName?): buffer
-	if size==0 and countdown>0 and value~=probe then
-		countdown-=1
-	elseif suffixType==nil and #value<=16 and NanoNum.DEFAULT_SUFFIX_TYPE=="standard" then
-		if size>0 then
-			local hit=encoded[value]
-			if hit then return buffer.fromstring(hit) end
-		end
-		if size>=512 then
-			table.clear(encoded)
-			size,countdown=0,0
-		end
-		if size==0 and countdown==0 then
-			probe=value
-			countdown=1024
-		else
-			-- Explicit mode bypasses this branch on the single nested call.
-			local result=parseString(value,"standard")
-			if not COMPACT_DISPLAY[result] then
-				encoded[value]=buffer.tostring(result)
-				size+=1
-			elseif size==0 then countdown=0 end
-			return result
-		end
+	local encoded: {[string]: string}={}
+	local probe=""
+	local countdown,size=0,0
+	local hits,misses,evictions,stale=0,0,0,0
+	function NanoNum.clearParseCache()
+		table.clear(encoded)
+		probe,countdown,size="",0,0
+		hits,misses,evictions,stale=0,0,0,0
 	end
-	-- Parse ungrouped short integer coefficients directly. Preserve metadata-sensitive cases.
-	local n=#value
-	-- Up to 15 digits fit in binary64. A single division rounds the decimal.
-	if n>0 and n<=16 then
-		local m,dot=0,0
-		local pos=1
-		while pos<=n do
-			local ch=string.byte(value,pos)
-			if ch>=48 and ch<=57 then m=m*10+(ch-48)
-			elseif ch==46 and dot==0 then dot=pos
-			else break end
-			pos+=1
-		end
-		if pos>n then
-			if dot==0 and n<=15 then
-				if m<128 then
-					local out=buffer.create(1)
-					buffer.writeu8(out,0,m*2)
-					return out
-				elseif m<32768 then
-					local out=buffer.create(3)
-					buffer.writeu8(out,0,3+(32-bit32.countlz(m))*16)
-					buffer.writeu16(out,1,m*2)
-					return out
-				end
-				return encodeInteger(m,false)
-			elseif dot>0 and n>1 and n-dot<=12 then
-				local v=m/POW10_DECIMAL[n-dot+1]
-				if v==math.floor(v) then return encodeNumber(v) end
-				local out=buffer.create(9)
-				buffer.writeu8(out,0,255)
-				buffer.writef64(out,1,v)
-				return out
+	function NanoNum.parseCacheInfo(): (number,number,number,number)
+		return size,hits,misses,evictions
+	end
+	local function parseString(value: string, suffixType: SuffixName?): buffer
+		if #value>65536 then return makeSpecial(SPECIAL_NAN) end
+		if size==0 and countdown>0 and value~=probe then
+			countdown-=1
+		elseif suffixType==nil and #value<=16 and NanoNum.DEFAULT_SUFFIX_TYPE=="standard" then
+			if size>0 then
+				local hit=encoded[value]
+				if hit then hits+=1; stale=0; return buffer.fromstring(hit) end
 			end
-		elseif pos>1 and dot==0 and m>0 then
-			local tail=bit32.bor(string.byte(value,pos),32)
-			if tail==101 and n-pos==2 then
-				local a,b=string.byte(value,pos+1)-48,string.byte(value,n)-48
-				if a>=0 and a<=2 and b>=0 and b<=9 and a*10+b<=22 then
-					local v=m*POW10_DECIMAL[a*10+b+1]
-					if v<=SAFE_INTEGER then return encodeNumber(v) end
+			misses+=1
+			if size>=512 then
+				-- Isolated misses leave the working set intact. Relearn on a sustained change.
+				stale+=1
+				if stale<64 then return parseString(value,"standard") end
+				stale=0
+				evictions+=1
+				table.clear(encoded)
+				size,countdown=0,0
+			end
+			if size==0 and countdown==0 then
+				probe=value
+				countdown=1024
+			else
+				-- Explicit mode bypasses this branch on the single nested call.
+				local result=parseString(value,"standard")
+				if not COMPACT_DISPLAY[result] then
+					encoded[value]=buffer.tostring(result)
+					size+=1
+				elseif size==0 then countdown=0 end
+				return result
+			end
+		end
+		-- Parse ungrouped short integer coefficients directly. Preserve metadata-sensitive cases.
+		local n=#value
+		-- Up to 15 digits fit in binary64. A single division rounds the decimal.
+		if n>0 and n<=16 then
+			local m,dot=0,0
+			local pos=1
+			while pos<=n do
+				local ch=string.byte(value,pos)
+				if ch>=48 and ch<=57 then m=m*10+(ch-48)
+				elseif ch==46 and dot==0 then dot=pos
+				else break end
+				pos+=1
+			end
+			if pos>n then
+				if dot==0 and n<=15 then
+					if m<128 then
+						local out=buffer.create(1)
+						buffer.writeu8(out,0,m*2)
+						return out
+					elseif m<32768 then
+						local out=buffer.create(3)
+						buffer.writeu8(out,0,3+(32-bit32.countlz(m))*16)
+						buffer.writeu16(out,1,m*2)
+						return out
+					end
+					return encodeInteger(m,false)
+				elseif dot>0 and n>1 and n-dot<=12 then
+					local v=m/POW10_DECIMAL[n-dot+1]
+					if v==math.floor(v) then return encodeNumber(v) end
 					local out=buffer.create(9)
 					buffer.writeu8(out,0,255)
 					buffer.writef64(out,1,v)
 					return out
 				end
-			elseif tail==101 and n-pos==3 and m>=10 then
-				local a,b,c=string.byte(value,pos+1)-48,string.byte(value,pos+2)-48,string.byte(value,n)-48
-				if a>=3 and a<=9 and b>=0 and b<=9 and c>=0 and c<=9 then
-					local power=a*100+b*10+c
-					if power>308 then return makeLog(power+log10(m),false) end
-				end
-			elseif pos==n and (suffixType or NanoNum.DEFAULT_SUFFIX_TYPE)=="standard" then
-				local factor=if tail==107 then 1000 elseif tail==109 then 1e6 elseif tail==98 then 1e9 elseif tail==116 then 1e12 else 0
-				if factor>0 then
-					local v=m*factor
-					if v>=2147483648 and v<17179869184 then
-						local high=math.floor(v*(1/262144))
-						local data=buffer.create(6)
-						buffer.writeu32(data,0,3+(18-bit32.countlz(high))*512+(v-high*262144)*16384)
-						buffer.writeu16(data,4,high)
-						return data
+			elseif pos>1 and dot==0 and m>0 then
+				local tail=bit32.bor(string.byte(value,pos),32)
+				if tail==101 and n-pos==2 then
+					local a,b=string.byte(value,pos+1)-48,string.byte(value,n)-48
+					if a>=0 and a<=2 and b>=0 and b<=9 and a*10+b<=22 then
+						local v=m*POW10_DECIMAL[a*10+b+1]
+						if v<=SAFE_INTEGER then return encodeNumber(v) end
+						local out=buffer.create(9)
+						buffer.writeu8(out,0,255)
+						buffer.writef64(out,1,v)
+						return out
 					end
-					if v<=SAFE_INTEGER then return encodeInteger(v,false) end
-					return encodeNumber(v)
+				elseif tail==101 and n-pos==3 and m>=10 then
+					local a,b,c=string.byte(value,pos+1)-48,string.byte(value,pos+2)-48,string.byte(value,n)-48
+					if a>=3 and a<=9 and b>=0 and b<=9 and c>=0 and c<=9 then
+						local power=a*100+b*10+c
+						if power>308 then return makeLog(power+log10(m),false) end
+					end
+				elseif tail==101 and n-pos>=3 and (m==1 or m>=10) then
+					local first=pos+1
+					if string.byte(value,first)==43 then first+=1 end
+					local power=0
+					local valid=true
+					for i=first,n do
+						local d=string.byte(value,i)-48
+						if d<0 or d>9 then valid=false;break end
+						power=power*10+d
+					end
+					if valid and power>308 and power<=1e14 and pos<=16 then
+						return makeLog(if m==1 then power else power+log10(m),false)
+					end
+				elseif pos==n and (suffixType or NanoNum.DEFAULT_SUFFIX_TYPE)=="standard" then
+					local factor=if tail==107 then 1000 elseif tail==109 then 1e6 elseif tail==98 then 1e9 elseif tail==116 then 1e12 else 0
+					if factor>0 then
+						local v=m*factor
+						if v>=2147483648 and v<17179869184 then
+							local high=math.floor(v*(1/262144))
+							local data=buffer.create(6)
+							buffer.writeu32(data,0,3+(18-bit32.countlz(high))*512+(v-high*262144)*16384)
+							buffer.writeu16(data,4,high)
+							return data
+						end
+						if v<=SAFE_INTEGER then return encodeInteger(v,false) end
+						return encodeNumber(v)
+					end
 				end
 			end
 		end
+		if find(value,"\0",1,true) then return makeSpecial(SPECIAL_NAN) end
+		-- The native parser handles signs, long mantissas and uncommon shapes.
+		local direct=toNumber(value)
+		if n>308 and (direct==0 or (direct and abs(direct)==huge)) then
+			-- Normalize long decimal literals before converting their leading digits.
+			local mark=find(value,"[eE]")
+			local coeff=if mark then sub(value,1,mark-1) else value
+			local shift=if mark then tonumber(sub(value,mark+1)) else 0
+			if shift and abs(shift)<huge and (find(coeff,"^[+-]?%d+$") or find(coeff,"^[+-]?%d*%.%d*$")) then
+				local unsigned=gsub(coeff,"^[+-]","")
+				local dot=find(unsigned,".",1,true) or (#unsigned+1)
+				local digits=gsub(unsigned,"%.","")
+				local pos=find(digits,"[1-9]")
+				if not pos then return encodeNumber(0) end
+				local lead=tonumber(sub(digits,pos,pos).."."..sub(digits,pos+1,pos+17)) :: number
+				return NanoNum.fromLog10((dot-1-pos)+shift+log10(lead),byte(value,1)==45)
+			end
+		end
+		if direct and math.abs(direct)<huge and ((direct~=0 and n<17) or not find(value,"[eE]")) then
+			return encodeNumber(direct)
+		end
+		return parseNonNative(value, suffixType, direct)
 	end
-	-- The native parser handles signs, long mantissas and uncommon shapes.
-	local direct=toNumber(value)
-	if direct and math.abs(direct)<huge and ((direct~=0 and n<17) or not find(value,"[eE]")) then
-		return encodeNumber(direct)
-	end
-	return parseNonNative(value, suffixType, direct)
-end
-NanoNum.fromString=parseString
+	NanoNum.fromString=parseString
 end
 local function trimText(value: string): string
 	local first: number = 1
@@ -1784,6 +1781,10 @@ local function scalarEndChecked(data: buffer, bitOffset: number, limit: number):
 	if nextBit > limit then return nil end
 	local expCode: number = floor(bufferReadBits(data, bitOffset, 11) / 2)
 	if expCode > SCALAR_EXP_MAX + SCALAR_EXP_BIAS then return nil end
+	if expCode == SCALAR_EXP_MAX + SCALAR_EXP_BIAS then
+		local mant = decodeMantissa(bufferReadBits(data, bitOffset + 11, SCALAR_MANT_BITS), SCALAR_MANT_MAX)
+		if mant * 1e308 == huge then return nil end
+	end
 	return nextBit
 end
 local function recordEndChecked(data: buffer, bitOffset: number, limit: number?): number?
@@ -2128,6 +2129,7 @@ local function decodeReg(value: any): (number, number, number)
 	if kind == "number" then return regFromNumber(value) end
 	if kind == "buffer" then return decodeRegBuffer(value) end
 	if kind == "string" then return decodeRegBuffer(NanoNum.fromString(value)) end
+	if kind == "table" then return decodeRegBuffer(NanoNum.fromEN(value)) end
 	return K_NAN, 0, 0
 end
 local function encodeReg(kind: number, a: number, b: number): buffer
@@ -2708,13 +2710,25 @@ local function wideOperand(data: buffer,first: number): number?
 	end
 	return compactFinite(data,first)
 end
+local function operand(v: MathValue): number?
+	if type(v)=="number" then return v :: number end
+	if type(v)~="buffer" then return nil end
+	local data=v :: buffer
+	local tag=bufferReadU8(data,0)
+	if tag==255 then return bufferReadF64(data,1) end
+	if band(tag,1)==0 then return tag*0.5 end
+	return wideOperand(data,tag)
+end
 -- Resolve both payload widths before arithmetic, avoiding a second decode for mixed pairs.
 -- The tag selects width bits 0..3. Payload bit zero supplies width bit 4.
 function NanoNum.add(a: MathValue, b: MathValue): buffer
+	local ax: number?,bx: number?
 	local at,bt=type(a),type(b)
 	if at=="buffer" and bt=="buffer" then
 		local ha,hb=bufferReadU8(a :: buffer,0),bufferReadU8(b :: buffer,0)
-		if band(ha,143)==131 and band(hb,143)==131 then
+		if ha==255 and hb==255 then
+			ax,bx=bufferReadF64(a :: buffer,1),bufferReadF64(b :: buffer,1)
+		elseif band(ha,143)==131 and band(hb,143)==131 then
 			local wa,wb=buffer.readu16(a :: buffer,1),buffer.readu16(b :: buffer,1)
 			if band(wa,1)~=0 then wa=buffer.readu32(a :: buffer,1);ha+=256 end
 			if band(wb,1)~=0 then wb=buffer.readu32(b :: buffer,1);hb+=256 end
@@ -2738,34 +2752,7 @@ function NanoNum.add(a: MathValue, b: MathValue): buffer
 			return encodeNumber((ha+hb)*0.5)
 		end
 	end
-	local ax: number?
-	if at == "number" then ax = a :: number
-	elseif at == "buffer" then
-		local data = a :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then ax=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			ax=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then ax=-ax end
-		elseif band(first,1)==0 then ax=first*0.5
-		else ax=wideOperand(data,first) end
-	end
-	local bx: number?
-	if bt == "number" then bx = b :: number
-	elseif bt == "buffer" then
-		local data = b :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then bx=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			bx=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then bx=-bx end
-		elseif band(first,1)==0 then bx=first*0.5
-		else bx=wideOperand(data,first) end
-	end
+	if ax==nil then ax,bx=operand(a),operand(b) end
 	if ax ~= nil and bx ~= nil then
 		local value = ax + bx
 		if abs(value) < huge then
@@ -2789,10 +2776,13 @@ function NanoNum.add(a: MathValue, b: MathValue): buffer
 	return coldAdd(a, b)
 end
 function NanoNum.sub(a: MathValue, b: MathValue): buffer
+	local ax: number?,bx: number?
 	local at,bt=type(a),type(b)
 	if at=="buffer" and bt=="buffer" then
 		local ha,hb=bufferReadU8(a :: buffer,0),bufferReadU8(b :: buffer,0)
-		if band(ha,143)==131 and band(hb,143)==131 then
+		if ha==255 and hb==255 then
+			ax,bx=bufferReadF64(a :: buffer,1),bufferReadF64(b :: buffer,1)
+		elseif band(ha,143)==131 and band(hb,143)==131 then
 			local wa,wb=buffer.readu16(a :: buffer,1),buffer.readu16(b :: buffer,1)
 			if band(wa,1)~=0 then wa=buffer.readu32(a :: buffer,1);ha+=256 end
 			if band(wb,1)~=0 then wb=buffer.readu32(b :: buffer,1);hb+=256 end
@@ -2812,34 +2802,7 @@ function NanoNum.sub(a: MathValue, b: MathValue): buffer
 			return encodeNumber((ha-hb)*0.5)
 		end
 	end
-	local ax: number?
-	if at == "number" then ax = a :: number
-	elseif at == "buffer" then
-		local data = a :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then ax=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			ax=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then ax=-ax end
-		elseif band(first,1)==0 then ax=first*0.5
-		else ax=wideOperand(data,first) end
-	end
-	local bx: number?
-	if bt == "number" then bx = b :: number
-	elseif bt == "buffer" then
-		local data = b :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then bx=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			bx=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then bx=-bx end
-		elseif band(first,1)==0 then bx=first*0.5
-		else bx=wideOperand(data,first) end
-	end
+	if ax==nil then ax,bx=operand(a),operand(b) end
 	if ax ~= nil and bx ~= nil then
 		local value = ax - bx
 		if abs(value) < huge then
@@ -2863,10 +2826,13 @@ function NanoNum.sub(a: MathValue, b: MathValue): buffer
 	return coldSub(a, b)
 end
 function NanoNum.mul(a: MathValue, b: MathValue): buffer
+	local ax: number?,bx: number?
 	local at,bt=type(a),type(b)
 	if at=="buffer" and bt=="buffer" then
 		local ha,hb=bufferReadU8(a :: buffer,0),bufferReadU8(b :: buffer,0)
-		if band(ha,143)==131 and band(hb,143)==131 then
+		if ha==255 and hb==255 then
+			ax,bx=bufferReadF64(a :: buffer,1),bufferReadF64(b :: buffer,1)
+		elseif band(ha,143)==131 and band(hb,143)==131 then
 			local wa,wb=buffer.readu16(a :: buffer,1),buffer.readu16(b :: buffer,1)
 			if band(wa,1)~=0 then wa=buffer.readu32(a :: buffer,1);ha+=256 end
 			if band(wb,1)~=0 then wb=buffer.readu32(b :: buffer,1);hb+=256 end
@@ -2888,34 +2854,7 @@ function NanoNum.mul(a: MathValue, b: MathValue): buffer
 			return encodeNumber(ha*hb*0.25)
 		end
 	end
-	local ax: number?
-	if at == "number" then ax = a :: number
-	elseif at == "buffer" then
-		local data = a :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then ax=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			ax=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then ax=-ax end
-		elseif band(first,1)==0 then ax=first*0.5
-		else ax=wideOperand(data,first) end
-	end
-	local bx: number?
-	if bt == "number" then bx = b :: number
-	elseif bt == "buffer" then
-		local data = b :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then bx=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			bx=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then bx=-bx end
-		elseif band(first,1)==0 then bx=first*0.5
-		else bx=wideOperand(data,first) end
-	end
+	if ax==nil then ax,bx=operand(a),operand(b) end
 	if ax ~= nil and bx ~= nil then
 		local value = ax * bx
 		if abs(value) < huge and (value ~= 0 or ax == 0 or bx == 0) then
@@ -2939,10 +2878,13 @@ function NanoNum.mul(a: MathValue, b: MathValue): buffer
 	return coldMul(a, b)
 end
 function NanoNum.div(a: MathValue, b: MathValue): buffer
+	local ax: number?,bx: number?
 	local at,bt=type(a),type(b)
 	if at=="buffer" and bt=="buffer" then
 		local ha,hb=bufferReadU8(a :: buffer,0),bufferReadU8(b :: buffer,0)
-		if band(ha,143)==131 and band(hb,143)==131 then
+		if ha==255 and hb==255 then
+			ax,bx=bufferReadF64(a :: buffer,1),bufferReadF64(b :: buffer,1)
+		elseif band(ha,143)==131 and band(hb,143)==131 then
 			local wa,wb=buffer.readu16(a :: buffer,1),buffer.readu16(b :: buffer,1)
 			if band(wa,1)~=0 then wa=buffer.readu32(a :: buffer,1);ha+=256 end
 			if band(wb,1)~=0 then wb=buffer.readu32(b :: buffer,1);hb+=256 end
@@ -2961,34 +2903,7 @@ function NanoNum.div(a: MathValue, b: MathValue): buffer
 			return encodeNumber(ha/hb)
 		end
 	end
-	local ax: number?
-	if at == "number" then ax = a :: number
-	elseif at == "buffer" then
-		local data = a :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then ax=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			ax=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then ax=-ax end
-		elseif band(first,1)==0 then ax=first*0.5
-		else ax=wideOperand(data,first) end
-	end
-	local bx: number?
-	if bt == "number" then bx = b :: number
-	elseif bt == "buffer" then
-		local data = b :: buffer
-		local first: number = bufferReadU8(data, 0)
-		if first==255 then bx=bufferReadF64(data,1)
-		elseif band(first,135)==131 then
-			local word=buffer.readu16(data,1)
-			if band(word,1)~=0 then word=buffer.readu32(data,1);first+=256 end
-			bx=bit32.extract(word,1,bit32.rshift(first,4))
-			if band(first,8)~=0 then bx=-bx end
-		elseif band(first,1)==0 then bx=first*0.5
-		else bx=wideOperand(data,first) end
-	end
+	if ax==nil then ax,bx=operand(a),operand(b) end
 	if ax ~= nil and bx ~= nil and bx ~= 0 and abs(bx) < huge then
 		local value = ax / bx
 		if abs(value) < huge and (value ~= 0 or ax == 0) then
@@ -3020,6 +2935,11 @@ function NanoNum.compare(a: MathValue, b: MathValue): number
 	local at,bt=type(a),type(b)
 	if at=="buffer" and bt=="buffer" then
 		local ha,hb = bufferReadU8(a :: buffer,0),bufferReadU8(b :: buffer,0)
+		if ha==255 and hb==255 then
+			local x,y=bufferReadF64(a :: buffer,1),bufferReadF64(b :: buffer,1)
+			if x~=x or y~=y then return NAN end
+			return if x<y then -1 elseif x>y then 1 else 0
+		end
 		if band(ha,143)==131 and band(hb,143)==131 then
 			local wa,wb = buffer.readu16(a :: buffer,1),buffer.readu16(b :: buffer,1)
 			if band(wa,1)~=0 then wa=buffer.readu32(a :: buffer,1);ha+=256 end
@@ -3038,6 +2958,8 @@ function NanoNum.compare(a: MathValue, b: MathValue): number
 	if x ~= nil and y ~= nil then return x < y and -1 or (x > y and 1 or 0) end
 	return coldCompare(a, b)
 end
+NanoNum.compareBB=NanoNum.compare
+function NanoNum.neq(a: MathValue,b: MathValue): boolean return NanoNum.compare(a,b)~=0 end
 function NanoNum.eq(a: MathValue, b: MathValue): boolean
 	if type(a)=="number" and type(b)=="number" then return a == b end
 	return NanoNum.compare(a,b) == 0
@@ -3059,61 +2981,19 @@ function NanoNum.gte(a: MathValue, b: MathValue): boolean
 	return NanoNum.compare(a,b) >= 0
 end
 function NanoNum.sign(value: MathValue): number
-	local kind = typeof(value)
-	if kind == "number" then
-		local x = value :: number
-		if x ~= x then return NAN end
-		if x < 0 then return -1 end
-		if x > 0 then return 1 end
-		return 0
-	end
-	if kind == "buffer" then
-		local data = value :: buffer
-		local x, direct = 0, false
-		local first: number = bufferReadU8(data, 0)
-		if first == 255 then
-			x = bufferReadF64(data, 1)
-			direct = abs(x) < huge
-		elseif band(first, 1) == 0 then
-			x = floor(first / 2)
-			direct = true
-		elseif band(first, 3) == 1 then
-			x = -(floor(first / 4) + 1)
-			direct = true
-		elseif band(first, 7) == 3 then
-			local negative = band(first, 8) ~= 0
-			local magnitude: number? = packedMagnitude(data)
-			if magnitude ~= nil then
-				x = negative and -magnitude or magnitude
-				direct = true
-			end
-		end
-		if direct then
-			if x < 0 then return -1 end
-			if x > 0 then return 1 end
-			return 0
-		end
-	end
+	local x=directFiniteNumber(value)
+	if x then return math.sign(x) end
 	return coldSign(value)
 end
 function NanoNum.neg(value: MathValue): buffer
-	local x: number? = directFiniteNumber(value)
-	if x ~= nil then
-		local result = -x
-		if result == result and result ~= huge and result ~= -huge then
-			return encodeNumber(result)
-		end
-	end
+	local x=directFiniteNumber(value)
+	if x then return encodeNumber(-x) end
 	return coldNeg(value)
 end
 function NanoNum.abs(value: MathValue): buffer
-	local x: number? = directFiniteNumber(value)
-	if x ~= nil then
-		local result = x < 0 and -x or x
-		if result == result and result ~= huge and result ~= -huge then
-			return encodeNumber(result)
-		end
-	end
+	if type(value)=="number" then return encodeNumber(abs(value :: number)) end
+	local x=directFiniteNumber(value)
+	if x then return encodeNumber(abs(x)) end
 	return coldAbs(value)
 end
 function NanoNum.reciprocal(value: MathValue): buffer
@@ -3138,6 +3018,7 @@ function NanoNum.toNumber(value: MathValue): number
 	if type(value)=="buffer" then
 		local data=value :: buffer
 		local first=bufferReadU8(data,0)
+		if first==255 then return bufferReadF64(data,1) end
 		if band(first,143)==131 then
 			local word=buffer.readu16(data,1)
 			if band(word,1)==0 then return bit32.extract(word,1,bit32.rshift(first,4)) end
@@ -3145,10 +3026,7 @@ function NanoNum.toNumber(value: MathValue): number
 		end
 		if band(first,1)==0 then return first*0.5 end
 		if band(first,3)==1 then return -1-bit32.rshift(first,2) end
-		if first==255 then
-			local n=bufferReadF64(data,1)
-			if abs(n)<huge then return n end
-		elseif band(first,7)==3 then
+		if band(first,7)==3 then
 			if first==3 then
 				local head=buffer.readu16(data,0)
 				local width=bit32.extract(head,9,5)
@@ -3231,16 +3109,9 @@ function NanoNum.min(a: MathValue, b: MathValue): buffer
 			return out
 		end
 	end
-	-- Primitive small-integer fast path: inline one-byte writer, no decode/encode dispatch.
-	if typeof(a) == "number" and typeof(b) == "number" then
-		local x, y = a :: number, b :: number
-		if x == x and y == y and x ~= huge and y ~= huge and x ~= -huge and y ~= -huge then
-			local v = a < b and a or b
-			if v == floor(v) then
-				if v >= 0 and v <= 127 then local data = bufferCreate(1); bufferWriteU8(data, 0, v * 2); return data end
-				if v < 0 and v >= -64 then local data = bufferCreate(1); bufferWriteU8(data, 0, 1 + (-v - 1) * 4); return data end
-			end
-		end
+	if type(a)=="number" and type(b)=="number" then
+		if a~=a or b~=b then return makeSpecial(SPECIAL_NAN) end
+		return encodeNumber(math.min(a,b))
 	end
 	local ax: number?, bx: number? = directFiniteNumber(a), directFiniteNumber(b)
 	if ax ~= nil and bx ~= nil then
@@ -3262,16 +3133,9 @@ function NanoNum.max(a: MathValue, b: MathValue): buffer
 			return out
 		end
 	end
-	-- Primitive small-integer fast path: inline one-byte writer, no decode/encode dispatch.
-	if typeof(a) == "number" and typeof(b) == "number" then
-		local x, y = a :: number, b :: number
-		if x == x and y == y and x ~= huge and y ~= huge and x ~= -huge and y ~= -huge then
-			local v = a > b and a or b
-			if v == floor(v) then
-				if v >= 0 and v <= 127 then local data = bufferCreate(1); bufferWriteU8(data, 0, v * 2); return data end
-				if v < 0 and v >= -64 then local data = bufferCreate(1); bufferWriteU8(data, 0, 1 + (-v - 1) * 4); return data end
-			end
-		end
+	if type(a)=="number" and type(b)=="number" then
+		if a~=a or b~=b then return makeSpecial(SPECIAL_NAN) end
+		return encodeNumber(math.max(a,b))
 	end
 	local ax: number?, bx: number? = directFiniteNumber(a), directFiniteNumber(b)
 	if ax ~= nil and bx ~= nil then
@@ -3355,7 +3219,7 @@ end
 function NanoNum.round(value: MathValue, decimals: number?): buffer
 	local places=decimals or 0
 	if places~=floor(places) or places< -308 or places>308 then return makeSpecial(SPECIAL_NAN) end
-	if type(value)=="string" then value=NanoNum.fromString(value) end
+	if type(value)=="string" or type(value)=="table" then value=NanoNum.compile(value) end
 	local n=directFiniteNumber(value)
 	if n then
 		if places==0 then return encodeNumber(math.round(n)) end
@@ -3416,7 +3280,7 @@ function NanoNum.frac(value: MathValue): buffer
 	return makeSpecial(SPECIAL_NAN)
 end
 local function exactInteger(value: MathValue): number?
-	if typeof(value) == "string" then value = NanoNum.fromString(value :: string) end
+	if typeof(value) == "string" or typeof(value) == "table" then value = NanoNum.compile(value) end
 	local x: number? = directFiniteNumber(value)
 	if x ~= nil and x == floor(x) and abs(x) <= SAFE_INTEGER then return x end
 	return nil
@@ -3826,10 +3690,34 @@ function NanoNum.orderOfMagnitude(value: MathValue): buffer
 	return NanoNum.floor(NanoNum.log10(NanoNum.abs(value)))
 end
 function NanoNum.digitCount(value: MathValue): buffer
-	if NanoNum.isNaN(value) or NanoNum.isInfinite(value) then return makeSpecial(SPECIAL_NAN) end
-	local magnitude = NanoNum.abs(value)
-	if NanoNum.lt(magnitude, 1) then return NanoNum.fromNumber(1) end
-	return NanoNum.add(NanoNum.floor(NanoNum.log10(magnitude)), 1)
+	local direct = directFiniteNumber(value)
+	if direct ~= nil then
+		local v = abs(direct)
+		if v < 1 then return encodeNumber(1) end
+		local e = log10(v)
+		local p = floor(e)
+		if e == p and v < 10 ^ p then p -= 1 end
+		if p < 308 and e > p + 0.999999999999 and v >= 10 ^ (p + 1) then p += 1 end
+		return encodeNumber(p + 1)
+	end
+	local k, a, b = decodeReg(value)
+	local kind = abs(k)
+	if kind == K_NAN or kind == K_INF then return makeSpecial(SPECIAL_NAN) end
+	if k == 0 or (kind == K_NUM and a < 1) or (kind >= K_LOG and a < 0) then return encodeNumber(1) end
+	if kind == K_NUM then
+		local e = log10(a)
+		local p = floor(e)
+		if e == p and a < 10 ^ p then p -= 1 end
+		return encodeNumber(p + 1)
+	end
+	if kind == K_LOG then return encodeNumber(floor(a) + 1) end
+	local lk, la, lb = regLog10(kind, a, b)
+	-- For layered magnitudes the integer floor is represented by the same
+	-- coordinate, but the log may normalize to a finite value.
+	local n = regToNumber(lk, la, lb)
+	if n < huge then return encodeNumber(floor(n) + 1) end
+	lk, la, lb = regAdd(lk, la, lb, K_NUM, 1, 0)
+	return encodeReg(lk, la, lb)
 end
 function NanoNum.smoothstep(edge0: MathValue, edge1: MathValue, value: MathValue): buffer
 	local a: number? = directFiniteNumber(edge0)
@@ -4261,11 +4149,51 @@ function NanoNum.arithmeticSeries(first: MathValue, difference: MathValue, count
 	end
 	return NanoNum.mul(NanoNum.div(count, 2), NanoNum.add(NanoNum.mul(2, first), NanoNum.mul(count - 1, difference)))
 end
+-- The first price is the current price. Search a monotone quote in at
+-- most 53 comparisons, including when a quadratic discriminant overflows.
+function NanoNum.maxAffordableArithmetic(currency: MathValue, first: MathValue, step: MathValue): buffer
+	if not NanoNum.isFinite(currency) or not NanoNum.isFinite(first) or not NanoNum.isFinite(step)
+		or NanoNum.lt(currency,0) or NanoNum.lte(first,0) or NanoNum.lt(step,0) then return makeSpecial(SPECIAL_NAN) end
+	local cash,a,d=directFiniteNumber(currency),directFiniteNumber(first),directFiniteNumber(step)
+	local low,high=0,SAFE_INTEGER
+	if cash and a and d then
+		if cash<a then return encodeNumber(0) end
+		local b=a-d/2
+		local root=sqrt(b*b+2*d*cash)
+		local n=floor(if d==0 then cash/a elseif b>=0 then cash/(0.5*root+0.5*b) else (root-b)/d)
+		if n>=1 and n<SAFE_INTEGER then
+			local cost=n/2*(2*a+(n-1)*d)
+			local nextCost=(n+1)/2*(2*a+n*d)
+			if cost<=cash and nextCost>cash and nextCost<huge then return encodeNumber(n) end
+		end
+	end
+	while low<high do
+		local mid=low+floor((high-low+1)/2)
+		if NanoNum.lte(NanoNum.arithmeticSeries(first,step,mid),currency) then low=mid else high=mid-1 end
+	end
+	return encodeNumber(low)
+end
+function NanoNum.bulkBuyArithmetic(currency: MathValue, first: MathValue, step: MathValue): (buffer,buffer,buffer)
+	local count=NanoNum.maxAffordableArithmetic(currency,first,step)
+	local cost=NanoNum.arithmeticSeries(first,step,count)
+	return count,cost,NanoNum.sub(currency,cost)
+end
 function NanoNum.geometricSeries(first: MathValue, ratioValue: MathValue, countValue: MathValue): buffer
 	local count: number? = exactInteger(countValue)
 	if count == nil or count < 0 then return makeSpecial(SPECIAL_NAN) end
 	if count == 0 then return NanoNum.fromNumber(0) end
 	if count == 1 then return NanoNum.compile(first) end
+	local a,r=directFiniteNumber(first),directFiniteNumber(ratioValue)
+	if a and r then
+		if r==1 then return NanoNum.mul(a,count) end
+		if a==0 then return encodeNumber(0) end
+		if r==0 then return encodeNumber(a) end
+		if abs(abs(r)-1)>0.001 then
+			local factor=(r^count-1)/(r-1)
+			local cost=a*factor
+			if abs(cost)<huge and (cost~=0 or factor==0) then return encodeNumber(cost) end
+		end
+	end
 	if NanoNum.eq(ratioValue, 1) then return NanoNum.mul(first, count) end
 	if NanoNum.isInfinite(ratioValue) then
 		if NanoNum.isZero(first) then return makeSpecial(SPECIAL_NAN) end
@@ -4729,9 +4657,13 @@ function NanoNum.compile(value: MathValue): buffer
 	if kind == "buffer" then return value :: buffer end
 	if kind == "number" then return NanoNum.fromNumber(value) end
 	if kind == "string" then return NanoNum.fromString(value) end
+	if kind == "table" then return NanoNum.fromEN(value) end
 	return makeSpecial(SPECIAL_NAN)
 end
--- EN slots are {sign, layer, exponent}; slot 4 extends EN losslessly past its numeric-layer ceiling.
+NanoNum.new=NanoNum.compile
+NanoNum.average=NanoNum.mean
+-- EN slots are {sign, layer, exponent}; slot 4 selects the layer coordinate.
+-- Slot 5 explicitly preserves a reciprocal zero-top across text/JSON encoders.
 function NanoNum.toEN(value: MathValue): EN
 	local k: number, a: number, b: number = decodeReg(value)
 	local kind: number = abs(k)
@@ -4742,25 +4674,41 @@ function NanoNum.toEN(value: MathValue): EN
 	if kind == K_NUM then return {sign, 0, a} end
 	if kind == K_LOG then return {sign, 1, a} end
 	local top = a < 0 and -b or b
+	if a < 0 and b == 0 then
+		return {sign, abs(a), 0, if kind == K_LAYER then 0 elseif kind == K_LAYER_LOG then 1 else 2, 1}
+	end
 	if kind == K_LAYER then return {sign, abs(a), top} end
 	if kind == K_LAYER_LOG then return {sign, abs(a), top, 1} end
 	return {sign, abs(a), top, 2}
 end
 function NanoNum.fromEN(value: EN): buffer
 	if typeof(value) ~= "table" then return makeSpecial(SPECIAL_NAN) end
-	local s, l, e, mode = value[1], value[2], value[3], value[4]
+	local s, l, e, mode, flag = rawget(value, 1), rawget(value, 2), rawget(value, 3), rawget(value, 4), rawget(value, 5)
 	if typeof(s) ~= "number" or typeof(l) ~= "number" or typeof(e) ~= "number" then return makeSpecial(SPECIAL_NAN) end
 	if s ~= s or l ~= l or e ~= e then return makeSpecial(SPECIAL_NAN) end
+	if s ~= -1 and s ~= 0 and s ~= 1 then return makeSpecial(SPECIAL_NAN) end
+	if mode ~= nil and mode ~= 0 and mode ~= 1 and mode ~= 2 then return makeSpecial(SPECIAL_NAN) end
+	if flag ~= nil and (flag ~= 1 or e ~= 0 or mode == nil or s == 0 or (mode == 0 and l < 2)) then return makeSpecial(SPECIAL_NAN) end
+	if mode == 0 and flag ~= 1 then return makeSpecial(SPECIAL_NAN) end
+	if l < 0 or ((mode == nil or mode == 0) and l ~= floor(l)) then return makeSpecial(SPECIAL_NAN) end
 	if s == 0 then return NanoNum.fromNumber(0) end
-	if mode ~= nil and mode ~= 1 and mode ~= 2 then return makeSpecial(SPECIAL_NAN) end
-	if l < 0 then return makeSpecial(SPECIAL_NAN) end
-	if mode == 1 then return NanoNum.fromLayerLog10(l, abs(e), s < 0, e < 0) end
-	if mode == 2 then return NanoNum.fromLayerLog10Log10(l, abs(e), s < 0, e < 0) end
+	local reciprocal = flag == 1 or e < 0 or (e == 0 and 1 / e == -huge)
+	if mode == 1 then return NanoNum.fromLayerLog10(l, abs(e), s < 0, reciprocal) end
+	if mode == 2 then return NanoNum.fromLayerLog10Log10(l, abs(e), s < 0, reciprocal) end
 	if l == huge then return makeSpecial(s < 0 and SPECIAL_NEG_INF or SPECIAL_POS_INF) end
 	if l == 0 then return NanoNum.fromNumber((s < 0 and -1 or 1) * e) end
 	if l == 1 then return NanoNum.fromLog10(e, s < 0) end
-	return NanoNum.fromLayer(l, abs(e), s < 0, e < 0)
+	return NanoNum.fromLayer(l, abs(e), s < 0, reciprocal)
 end
+NanoNum.toENPlus = NanoNum.toEN
+NanoNum.fromENPlus = NanoNum.fromEN
+function NanoNum.tryFromEN(value: any): (boolean, buffer?)
+	if typeof(value) ~= "table" then return false, nil end
+	local out = NanoNum.fromEN(value)
+	if NanoNum.isNaN(out) then return false, nil end
+	return true, out
+end
+NanoNum.EN_PLUS_VERSION = 1
 (function()
 	local function scalarText(value: number): string
 		if value ~= value then return "NaN" end
@@ -4802,6 +4750,8 @@ end
 		if kind == K_NUM then return prefix .. "0;" .. scalarText(a) end
 		if kind == K_LOG then return prefix .. "1;" .. scalarText(a) end
 		local top = a < 0 and -b or b
+		-- A textual reciprocal prefix retains the direction even when top is zero.
+		if a < 0 and b == 0 then prefix ..= "1/" end
 		if kind == K_LAYER then return prefix .. scalarText(floor(abs(a) + 0.001)) .. ";" .. scalarText(top) end
 		if kind == K_LAYER_LOG then return prefix .. "ENL;" .. scalarText(abs(a)) .. ";" .. scalarText(top) end
 		return prefix .. "ENLL;" .. scalarText(abs(a)) .. ";" .. scalarText(top)
@@ -4882,67 +4832,15 @@ NanoNum.fast.pow10B = function(value: buffer): buffer
 	k, a, b = regPow10(k, a, b)
 	return encodeReg(k, a, b)
 end
-NanoNum.fast.log10B = function(value: buffer): buffer
-	local x: number? = finiteBuffer(value)
-	if x ~= nil then
-		if x < 0 then return makeSpecial(SPECIAL_NAN) end
-		if x == 0 then return makeSpecial(SPECIAL_NEG_INF) end
-		local result: number = log10(x)
-		return encodeNumber(result)
-	end
-	local k: number, a: number, b: number = decodeRegBuffer(value)
-	k, a, b = regLog10(k, a, b)
-	return encodeReg(k, a, b)
-end
-NanoNum.fast.negB = function(value: buffer): buffer
-	local x: number? = finiteBuffer(value)
-	if x ~= nil then
-		local result = -x
-		return encodeNumber(result)
-	end
-	local k: number, a: number, b: number = decodeRegBuffer(value)
-	if k ~= 0 and abs(k) ~= K_NAN then k = -k end
-	return encodeReg(k, a, b)
-end
-NanoNum.fast.absB = function(value: buffer): buffer
-	local x: number? = finiteBuffer(value)
-	if x ~= nil then
-		local result = x < 0 and -x or x
-		return encodeNumber(result)
-	end
-	local k: number, a: number, b: number = decodeRegBuffer(value)
-	return encodeReg(abs(k), a, b)
-end
-NanoNum.fast.reciprocalB = function(value: buffer): buffer
-	local x: number? = finiteBuffer(value)
-	if x ~= nil then
-		if x == 0 then return makeSpecial(SPECIAL_POS_INF) end
-		local result = 1 / x
-		if result ~= 0 and result ~= huge and result ~= -huge then
-			return encodeNumber(result)
-		end
-	end
-	local k: number, a: number, b: number = decodeRegBuffer(value)
-	k, a, b = regReciprocal(k, a, b)
-	return encodeReg(k, a, b)
-end
+NanoNum.fast.log10B = NanoNum.log10
+NanoNum.fast.negB = NanoNum.neg
+NanoNum.fast.absB = NanoNum.abs
+NanoNum.fast.reciprocalB = NanoNum.reciprocal
 NanoNum.fast.addBB = NanoNum.add
 NanoNum.fast.subBB = NanoNum.sub
 NanoNum.fast.mulBB = NanoNum.mul
 NanoNum.fast.divBB = NanoNum.div
-NanoNum.fast.powBB = function(a: buffer, b: buffer): buffer
-	local ax: number?, bx: number? = finiteBuffer(a), finiteBuffer(b)
-	if ax ~= nil and bx ~= nil then
-		if bx == 0 or ax == 1 then return encodeNumber(1) end
-		if ax >= 0 or bx == floor(bx) then
-			local value = ax ^ bx
-			if abs(value) < huge and (value ~= 0 or ax == 0) then
-				return encodeNumber(value)
-			end
-		end
-	end
-	return coldPow(a, b)
-end
+NanoNum.fast.powBB = NanoNum.pow
 NanoNum.fast.compareBB = NanoNum.compare
 NanoNum.fast.addNN = function(a: number, b: number): buffer
 	local value = a + b
@@ -4995,69 +4893,23 @@ NanoNum.fast.compareNN = function(a: number, b: number): number
 end
 NanoNum.fast.addBN = NanoNum.add
 NanoNum.fast.addNB = NanoNum.add
-NanoNum.fast.addSS = function(a: string, b: string): buffer return NanoNum.fast.addBB(NanoNum.fromString(a), NanoNum.fromString(b)) end
-NanoNum.fast.addSB = function(a: string, b: buffer): buffer return NanoNum.fast.addBB(NanoNum.fromString(a), b) end
-NanoNum.fast.addBS = function(a: buffer, b: string): buffer return NanoNum.fast.addBB(a, NanoNum.fromString(b)) end
-NanoNum.fast.addSN = function(a: string, b: number): buffer return NanoNum.fast.addBN(NanoNum.fromString(a), b) end
-NanoNum.fast.addNS = function(a: number, b: string): buffer return NanoNum.fast.addNB(a, NanoNum.fromString(b)) end
 NanoNum.fast.subBN = NanoNum.sub
 NanoNum.fast.subNB = NanoNum.sub
-NanoNum.fast.subSS = function(a: string, b: string): buffer return NanoNum.fast.subBB(NanoNum.fromString(a), NanoNum.fromString(b)) end
-NanoNum.fast.subSB = function(a: string, b: buffer): buffer return NanoNum.fast.subBB(NanoNum.fromString(a), b) end
-NanoNum.fast.subBS = function(a: buffer, b: string): buffer return NanoNum.fast.subBB(a, NanoNum.fromString(b)) end
-NanoNum.fast.subSN = function(a: string, b: number): buffer return NanoNum.fast.subBN(NanoNum.fromString(a), b) end
-NanoNum.fast.subNS = function(a: number, b: string): buffer return NanoNum.fast.subNB(a, NanoNum.fromString(b)) end
 NanoNum.fast.mulBN = NanoNum.mul
 NanoNum.fast.mulNB = NanoNum.mul
-NanoNum.fast.mulSS = function(a: string, b: string): buffer return NanoNum.fast.mulBB(NanoNum.fromString(a), NanoNum.fromString(b)) end
-NanoNum.fast.mulSB = function(a: string, b: buffer): buffer return NanoNum.fast.mulBB(NanoNum.fromString(a), b) end
-NanoNum.fast.mulBS = function(a: buffer, b: string): buffer return NanoNum.fast.mulBB(a, NanoNum.fromString(b)) end
-NanoNum.fast.mulSN = function(a: string, b: number): buffer return NanoNum.fast.mulBN(NanoNum.fromString(a), b) end
-NanoNum.fast.mulNS = function(a: number, b: string): buffer return NanoNum.fast.mulNB(a, NanoNum.fromString(b)) end
 NanoNum.fast.divBN = NanoNum.div
 NanoNum.fast.divNB = NanoNum.div
-NanoNum.fast.divSS = function(a: string, b: string): buffer return NanoNum.fast.divBB(NanoNum.fromString(a), NanoNum.fromString(b)) end
-NanoNum.fast.divSB = function(a: string, b: buffer): buffer return NanoNum.fast.divBB(NanoNum.fromString(a), b) end
-NanoNum.fast.divBS = function(a: buffer, b: string): buffer return NanoNum.fast.divBB(a, NanoNum.fromString(b)) end
-NanoNum.fast.divSN = function(a: string, b: number): buffer return NanoNum.fast.divBN(NanoNum.fromString(a), b) end
-NanoNum.fast.divNS = function(a: number, b: string): buffer return NanoNum.fast.divNB(a, NanoNum.fromString(b)) end
-NanoNum.fast.powBN = function(a: buffer, b: number): buffer
-	local ax, bx = finiteBuffer(a), b
-	if ax ~= nil and abs(bx) < huge then
-		if bx == 0 or ax == 1 then
-			local value: number = 1
-			return encodeNumber(value)
-		end
-		if ax >= 0 or bx == floor(bx) then
-			local value = ax ^ bx
-			if abs(value) < huge and (value ~= 0 or ax == 0) then
-				return encodeNumber(value)
-			end
-		end
-	end
-	return coldPow(a, b)
+NanoNum.fast.powBN = NanoNum.pow
+NanoNum.fast.powNB = NanoNum.pow
+-- Build typed string adapters once. Arithmetic stays on specialized kernels.
+for _,op in {"add","sub","mul","div","pow"} do
+	local bb,bn,nb=NanoNum.fast[op.."BB"],NanoNum.fast[op.."BN"],NanoNum.fast[op.."NB"]
+	NanoNum.fast[op.."SS"]=function(a: string,b: string): buffer return bb(NanoNum.fromString(a),NanoNum.fromString(b)) end
+	NanoNum.fast[op.."SB"]=function(a: string,b: buffer): buffer return bb(NanoNum.fromString(a),b) end
+	NanoNum.fast[op.."BS"]=function(a: buffer,b: string): buffer return bb(a,NanoNum.fromString(b)) end
+	NanoNum.fast[op.."SN"]=function(a: string,b: number): buffer return bn(NanoNum.fromString(a),b) end
+	NanoNum.fast[op.."NS"]=function(a: number,b: string): buffer return nb(a,NanoNum.fromString(b)) end
 end
-NanoNum.fast.powNB = function(a: number, b: buffer): buffer
-	local ax, bx = a, finiteBuffer(b)
-	if bx ~= nil and abs(ax) < huge then
-		if bx == 0 or ax == 1 then
-			local value: number = 1
-			return encodeNumber(value)
-		end
-		if ax >= 0 or bx == floor(bx) then
-			local value = ax ^ bx
-			if abs(value) < huge and (value ~= 0 or ax == 0) then
-				return encodeNumber(value)
-			end
-		end
-	end
-	return coldPow(a, b)
-end
-NanoNum.fast.powSS = function(a: string, b: string): buffer return NanoNum.fast.powBB(NanoNum.fromString(a), NanoNum.fromString(b)) end
-NanoNum.fast.powSB = function(a: string, b: buffer): buffer return NanoNum.fast.powBB(NanoNum.fromString(a), b) end
-NanoNum.fast.powBS = function(a: buffer, b: string): buffer return NanoNum.fast.powBB(a, NanoNum.fromString(b)) end
-NanoNum.fast.powSN = function(a: string, b: number): buffer return NanoNum.fast.powBN(NanoNum.fromString(a), b) end
-NanoNum.fast.powNS = function(a: number, b: string): buffer return NanoNum.fast.powNB(a, NanoNum.fromString(b)) end
 NanoNum.fast.compareBN = function(a: buffer, b: number): number
 	local x,y=finiteBuffer(a),b
 	if x and y and abs(b)<huge then return if x<y then -1 elseif x>y then 1 else 0 end
@@ -5069,8 +4921,10 @@ NanoNum.fast.compareNB = function(a: number, b: buffer): number
 	return coldCompare(a,b)
 end
 local function compareInput(s: string): MathValue
-	local x=toNumber(s)
-	if x and x~=0 and abs(x)<huge and #s<17 then return x end
+	if #s<17 and not find(s,"\0",1,true) then
+		local x=toNumber(s)
+		if x and x~=0 and abs(x)<huge then return x end
+	end
 	return NanoNum.fromString(s)
 end
 NanoNum.fast.compareSS = function(a: string, b: string): number return NanoNum.compare(compareInput(a), compareInput(b)) end
@@ -5106,6 +4960,7 @@ function NanoNum.isMathValue(value: any): boolean
 	local kind = typeof(value)
 	if kind == "number" or kind == "string" then return true end
 	if kind == "buffer" then return NanoNum.isValid(value) end
+	if kind == "table" then return select(1, NanoNum.tryFromEN(value)) end
 	return false
 end
 function NanoNum.tryCompile(value: any): (boolean, buffer?)
@@ -5115,8 +4970,9 @@ function NanoNum.tryCompile(value: any): (boolean, buffer?)
 	return not NanoNum.isNaN(result), result
 end
 function NanoNum.tryMath(operation: MathBinaryOperation, a: any, b: any): (boolean, buffer?)
+	if operation ~= "add" and operation ~= "sub" and operation ~= "mul" and operation ~= "div" and operation ~= "pow" then return false, nil end
 	local fn = NanoNum[operation]
-	if fn == nil or (operation :: string) == "compare" or not NanoNum.isMathValue(a) or not NanoNum.isMathValue(b) then return false, nil end
+	if not NanoNum.isMathValue(a) or not NanoNum.isMathValue(b) then return false, nil end
 	local ok, result = fastPcall(fn, a, b)
 	if not ok or typeof(result) ~= "buffer" or not NanoNum.isValid(result) or NanoNum.isNaN(result) then return false, nil end
 	return true, result
@@ -5196,6 +5052,12 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 		local decimals: number = clamp(floor(decimalPlaces), 0, 12)
 		local text = trimZeros(format(FIXED_FORMATS[decimals + 1], value))
 		return text == "-0" and "0" or text
+	end
+	local function decimalUnits(x: number,scale: number): number
+		local scaled=x*scale
+		local half=floor(scaled)+0.5
+		if abs(scaled-half)<1e-6 then return if x>=half/scale then floor(scaled)+1 else floor(scaled) end
+		return math.round(scaled)
 	end
 	local function roundedPositive(value: number, decimalPlaces: number): number
 		local decimals: number = clamp(floor(decimalPlaces), 0, 12)
@@ -5572,15 +5434,15 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 					if magnitude >= 1000 then body = sub(body,1,-4)..","..sub(body,-3) end
 				elseif precision >= 0 and precision <= 3 and precision == floor(precision) then
 					local scale = POW10_DECIMAL[precision+1]
-					local units = math.round(magnitude*scale)
+					local units = decimalUnits(magnitude,scale)
 					local whole = floor(units/scale)
 					if whole < 1000000 and precision==2 then
 						local suffix=hundredths[units-whole*100+1]
 						local head=tostring(whole)
-						body=if magnitude>=1000 then sub(head,1,-4)..","..sub(head,-3)..suffix else head..suffix
+						body=if whole>=1000 then sub(head,1,-4)..","..sub(head,-3)..suffix else head..suffix
 					elseif whole < 1000000 then
 						body = tostring(whole)
-						if magnitude >= 1000 then body = sub(body,1,-4)..","..sub(body,-3) end
+						if whole >= 1000 then body = sub(body,1,-4)..","..sub(body,-3) end
 						local fraction = units-whole*scale
 						if fraction ~= 0 then
 							local tail = tostring(scale+fraction)
@@ -5597,9 +5459,23 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 			local exponent: number = floor(log10(magnitude))
 			local mantissa = if exponent < -307 then (magnitude * 1e300) / 10 ^ (exponent + 300) else magnitude / 10 ^ exponent
 			local text
-			if kind == "scientific" then text = scientificText(mantissa, exponent, precision)
+			if kind == "scientific" then
+				if magnitude<=SAFE_INTEGER and magnitude==floor(magnitude) and exponent>precision then
+					local unit=POW10_DECIMAL[exponent-precision+1]
+					local base=floor(magnitude/unit)
+					if magnitude-base*unit>=unit/2 then base+=1 end
+					mantissa=base/POW10_DECIMAL[precision+1]
+				end
+				text = scientificText(mantissa, exponent, precision)
 			elseif kind == "engineering" then text = engineeringText(mantissa, exponent, precision)
 			elseif kind == "exponent" then text = exponentText(mantissa, exponent, precision)
+			elseif kind=="standard" and magnitude>=1e6 and magnitude<=SAFE_INTEGER then
+				local group=floor(exponent/3)
+				local digits=group*3-precision
+				local scale=POW10_DECIMAL[precision+1]
+				local units=if digits>=0 then math.round(magnitude/POW10_DECIMAL[digits+1]) else decimalUnits(magnitude,POW10_DECIMAL[1-digits])
+				if units>=1000*scale then units=scale; group+=1 end
+				text=tostring(units/scale)..STANDARD_SUFFIXES[group]
 			elseif kind == "standard" then text = formatNormalParts(mantissa, exponent, precision, kind)
 			elseif magnitude < 1 then text = plainFiniteText(magnitude, precision)
 			else text = formatNormalParts(mantissa, exponent, precision, kind) end
@@ -5664,8 +5540,34 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 		return negative and "-" .. (text :: string) or (text :: string)
 	end
 	local function resolvePrecision(value: number?): number
-		if value == nil then return NanoNum.DEFAULT_PRECISION end
+		if value == nil or value~=value then return NanoNum.DEFAULT_PRECISION end
 		return clamp(floor(value), 0, NanoNum.MAX_PRECISION)
+	end
+	function NanoNum.formatGrouped(value: MathValue, decimalPlaces: number?): string
+		local p=resolvePrecision(decimalPlaces)
+		local candidate=directFiniteNumber(value)
+		if not candidate then
+			local compiled=NanoNum.compile(value)
+			candidate=directFiniteNumber(compiled)
+			if not candidate then return formatCore(compiled,p,"scientific") end
+		end
+		local x=candidate :: number
+		if abs(x)>=1 and abs(x)<999999.5 then
+			local scale=POW10_DECIMAL[p+1]
+			local units=abs(x)*scale
+			if units<1e13 and abs(units-floor(units)-0.5)>0.01 and p==2 then
+				local cents=math.round(units)
+				local whole=floor(cents/100)
+				local head=tostring(whole)
+				if whole>=1000 then head=sub(head,1,-4)..","..sub(head,-3) end
+				return (if x<0 then "-" else "")..head..hundredths[cents-whole*100+1]
+			end
+		end
+		if x~=floor(x) then x=NanoNum.toNumber(NanoNum.round(x,p)) end
+		return groupedFiniteText(x :: number,p)
+	end
+	function NanoNum.formatPercent(value: MathValue, decimalPlaces: number?): string
+		return NanoNum.formatGrouped(NanoNum.mul(value,100),decimalPlaces).."%"
 	end
 	function NanoNum.format(value: buffer, decimalPlaces: number?, suffixType: SuffixName?): string
 		local p=if decimalPlaces==nil then NanoNum.DEFAULT_PRECISION else resolvePrecision(decimalPlaces)
@@ -5683,7 +5585,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				end
 			end
 			if v>=1000 and v<999999.995 then
-				local units=math.round(v*100)
+				local units=decimalUnits(v,100)
 				local whole=floor(units/100)
 				if whole<1000000 then
 					local high=floor(whole/1000)
@@ -5700,7 +5602,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 	local sciText: {string}=table.create(3000,"")
 	function NanoNum.formatStandard(value: buffer, decimalPlaces: number?): string
 		local p=if decimalPlaces==nil then NanoNum.DEFAULT_PRECISION else resolvePrecision(decimalPlaces)
-		-- Preserve the original mantissa rounding order at half-cent boundaries.
+		-- Divide by the final decimal unit once to preserve half-cent ties.
 		if p==2 and buffer.readu8(value,0)==3 and not COMPACT_DISPLAY[value] then
 			local head=buffer.readu16(value,0)
 			if bit32.band(head,256)==0 then
@@ -5712,10 +5614,9 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				if x and x>=1e9 then
 					local slot=bit32.band(bit32.bxor(x,math.floor(x/68719476736),bit32.rshift(x,11)),511)+1
 					if wideKeys[slot]==x then return wideText[slot] end
-					local scale=if x>=1e15 then 1e15 elseif x>=1e14 then 1e14 elseif x>=1e13 then 1e13 elseif x>=1e12 then 1e12 elseif x>=1e11 then 1e11 elseif x>=1e10 then 1e10 else 1e9
 					local group=if x>=1e15 then 5 elseif x>=1e12 then 4 else 3
-					local factor=if group==5 then 1 elseif group==4 then scale/1e12 else scale/1e9
-					local rounded=math.round((x/scale)*factor*100)/100
+					local unit=if group==5 then 1e13 elseif group==4 then 1e10 else 1e7
+					local rounded=math.round(x/unit)/100
 					if rounded>=1000 then rounded=1;group+=1 end
 					local text=tostring(rounded)..STANDARD_SUFFIXES[group]
 					wideKeys[slot],wideText[slot]=x,text
@@ -5740,7 +5641,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				if x>=100 then
 					if p==2 then
 						local scale=if x>=10000 then 10000 elseif x>=1000 then 1000 else 100
-						local v=math.round(x/scale*100)
+						local v=math.round(x/(scale/100))
 						if v>=1000 then return if scale==100 then "1e3" else "1e4" end
 						local slot=v+(if scale==10000 then 2000 elseif scale==1000 then 1000 else 0)
 						local hit=sciText[slot]
@@ -5752,7 +5653,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 					end
 					local scale = POW10_DECIMAL[p+1]
 					local power = if x>=10000 then 4 elseif x>=1000 then 3 else 2
-					local m = math.round((x/POW10_DECIMAL[power+1])*scale)/scale
+					local m = math.round(x*scale/POW10_DECIMAL[power+1])/scale
 					if m>=10 then m/=10;power+=1 end
 					return toString(m)..(if power==4 then "e4" elseif power==3 then "e3" elseif power==2 then "e2" else "e5")
 				end
@@ -5787,8 +5688,8 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 			n = NanoNum.toNumber(compiled)
 			if n ~= n then return "NaN" end
 			negative = NanoNum.isNegative(compiled)
-		elseif valueKind == "string" then
-			compiled = NanoNum.fromString(value :: string)
+		elseif valueKind == "string" or valueKind == "table" then
+			compiled = NanoNum.compile(value)
 			n = NanoNum.toNumber(compiled)
 			if n ~= n then return "NaN" end
 			negative = NanoNum.isNegative(compiled)
@@ -5905,16 +5806,16 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 		return NanoNum.formatTime(value, "clock", precision, 4)
 	end
 	local units = {
-			ns = 1e-9, nanosecond = 1e-9, nanoseconds = 1e-9,
-			us = 1e-6, microsecond = 1e-6, microseconds = 1e-6,
-			ms = 0.001, msec = 0.001, msecs = 0.001, millisecond = 0.001, milliseconds = 0.001,
-			s = 1, sec = 1, secs = 1, second = 1, seconds = 1,
-			m = 60, min = 60, mins = 60, minute = 60, minutes = 60,
-			h = 3600, hr = 3600, hrs = 3600, hour = 3600, hours = 3600,
-			d = 86400, day = 86400, days = 86400,
-			w = 604800, week = 604800, weeks = 604800,
-			y = 31557600, yr = 31557600, yrs = 31557600, year = 31557600, years = 31557600,
-		} :: {[string]: number}
+		ns = 1e-9, nanosecond = 1e-9, nanoseconds = 1e-9,
+		us = 1e-6, microsecond = 1e-6, microseconds = 1e-6,
+		ms = 0.001, msec = 0.001, msecs = 0.001, millisecond = 0.001, milliseconds = 0.001,
+		s = 1, sec = 1, secs = 1, second = 1, seconds = 1,
+		m = 60, min = 60, mins = 60, minute = 60, minutes = 60,
+		h = 3600, hr = 3600, hrs = 3600, hour = 3600, hours = 3600,
+		d = 86400, day = 86400, days = 86400,
+		w = 604800, week = 604800, weeks = 604800,
+		y = 31557600, yr = 31557600, yrs = 31557600, year = 31557600, years = 31557600,
+	} :: {[string]: number}
 	function NanoNum.parseTime(text: string): buffer
 		local n=#text
 		if n>=2 and n<=16 then
@@ -6057,12 +5958,53 @@ local function copyBits(target: buffer, targetBit: number, source: buffer, sourc
 	end
 	if count > 0 then bufferWriteBits(target, targetBit, count, bufferReadBits(source, sourceBit, count)) end
 end
+-- Checked bit streaming with absolute, exclusive end offsets. Format 6 unchanged.
+(function()
+	function NanoNum.validateRecord(value: buffer): boolean
+		if not NanoNum.isValid(value) then return false end
+		return bufferLen(value) == ceilBytes(NanoNum.bitLength(value))
+	end
+	function NanoNum.readBufferAt(source: buffer, offset: number, limit: number?): (buffer?, number?)
+		if typeof(source) ~= "buffer" or typeof(offset) ~= "number" or offset ~= floor(offset) or offset < 0 then return nil, nil end
+		local bits = if limit == nil then bufferLen(source)*8 else limit
+		if typeof(bits) ~= "number" or bits ~= floor(bits) or bits < 0 or bits > bufferLen(source)*8 or offset >= bits then return nil, nil end
+		local nextBit = recordEndChecked(source, offset, bits)
+		if nextBit == nil then return nil, nil end
+		local n = nextBit - offset
+		local out = bufferCreate(ceilBytes(n))
+		copyBits(out, 0, source, offset, n)
+		return out, nextBit
+	end
+	function NanoNum.writeBufferAt(target: buffer, offset: number, value: buffer): number?
+		if typeof(target) ~= "buffer" or typeof(offset) ~= "number" or offset ~= floor(offset) or offset < 0 or offset > bufferLen(target)*8 then return nil end
+		if not NanoNum.isValid(value) then return nil end
+		local n = NanoNum.bitLength(value)
+		if offset + n > bufferLen(target)*8 then return nil end
+		if rawequal(target,value) and offset>0 and offset<n then value=buffer.fromstring(buffer.tostring(value)) end
+		copyBits(target, offset, value, 0, n)
+		return offset+n
+	end
+end)()
 -- Keep at most one scratch buffer. Check it out before reading more elements
 -- so nested packMany calls cannot change another call's length data.
 local spareLengths: buffer? = nil
 function NanoNum.packMany(values: {buffer}): (buffer, number)
 	local count = #values
 	if count==0 then return bufferCreate(0),0 end
+	-- One-byte integers and specials are already byte aligned. Scan/copy
+	-- without touching the variable-length record decoder.
+	if bufferLen(values[1]) == 1 and bufferLen(values[count]) == 1 then
+		local packed = bufferCreate(count)
+		local uniform = true
+		for i=1,count do
+			local v = values[i]
+			if bufferLen(v) ~= 1 then uniform=false;break end
+			local tag = bufferReadU8(v,0)
+			if band(tag,1)~=0 and band(tag,3)~=1 and tag~=63 and tag~=127 and tag~=191 then uniform=false;break end
+			bufferWriteU8(packed,i-1,tag)
+		end
+		if uniform then return packed,count*8 end
+	end
 	local totalBits = 0
 	-- A uniform stream needs no per-record length storage. Allocate only on a change.
 	local lengths: buffer? = nil
@@ -6102,6 +6044,16 @@ function NanoNum.unpackMany(packed: buffer, count: number, totalBits: number?): 
 	local limit = totalBits or bufferLen(packed) * 8
 	if count ~= count or count ~= floor(count) or count < 0 or limit ~= limit or limit ~= floor(limit) or limit < 0 or limit > bufferLen(packed) * 8 or count > floor(limit / 8) then error("NanoNum: invalid packed count/limit") end
 	local result = tableCreate(count) :: {buffer}
+	if limit==count*8 then
+		for i=1,count do
+			local tag=bufferReadU8(packed,i-1)
+			if band(tag,1)~=0 and band(tag,3)~=1 and tag~=63 and tag~=127 and tag~=191 then error("NanoNum: invalid packed stream") end
+			local out=bufferCreate(1)
+			bufferWriteU8(out,0,tag)
+			result[i]=out
+		end
+		return result
+	end
 	local offset: number = 0
 	for i = 1, count do
 		local nextBit = recordEndChecked(packed, offset, limit)
@@ -6270,110 +6222,10 @@ NanoNum.LB_SCOPE_VERSION = 3
 				return NanoNum.fromNumber(value)
 			elseif t == "string" then
 				return NanoNum.fromString(value)
+			elseif t == "table" then
+				return NanoNum.fromEN(value)
 			end
 			return makeSpecial(SPECIAL_NAN)
-		end
-		type BoardEntry = {Kind: "NaN"} | {Kind: "Zero", Negative: boolean} | DecodedInfinity
-			| {Kind: "Magnitude", Negative: boolean, Reciprocal: boolean, Layer: number, LogScale: number}
-			| DecodedLayer
-		local function lbDescriptor(encodedValue: buffer): BoardEntry
-			local data = decodeAt(encodedValue, 0)
-			if data.Kind == "NaN" or data.Kind == "Reserved" then
-				return {Kind = "NaN"}
-			end
-			if data.Kind == "Infinity" then
-				return {Kind = "Infinity", Negative = data.Negative}
-			end
-			if data.Kind == "Integer" then
-				if data.Value == 0 then
-					return {Kind = "Zero", Negative = false}
-				end
-				local magnitude: number = abs(data.Value)
-				local logMagnitude
-				if exactIntegerRecordBits(data.Value) <= LB_APPROX_BITS then
-					logMagnitude = log10(magnitude)
-				else
-					local lg: number = log10(magnitude)
-					local exponent: number = floor(lg)
-					local mantissa = 10 ^ (lg - exponent)
-					local mantCode = quantizeMantissa(mantissa, LB_MANT_MAX)
-					logMagnitude = exponent + log10(decodeMantissa(mantCode, LB_MANT_MAX))
-				end
-				return {
-					Kind = "Magnitude",
-					Negative = data.Value < 0,
-					Reciprocal = false,
-					Layer = 0,
-					LogScale = logMagnitude,
-				}
-			end
-			if data.Kind == "Exact" then
-				local value = data.Value
-				if value == 0 then return {Kind = "Zero", Negative = false} end
-				local magnitude: number = abs(value)
-				local lg: number = log10(magnitude)
-				local exponent: number = floor(lg)
-				local mantissa = 10 ^ (lg - exponent)
-				local mantCode = quantizeMantissa(mantissa, LB_MANT_MAX)
-				local legacyLog = exponent + log10(decodeMantissa(mantCode, LB_MANT_MAX))
-				return {Kind = "Magnitude", Negative = value < 0, Reciprocal = legacyLog < 0, Layer = 0, LogScale = abs(legacyLog)}
-			end
-			if data.Kind == "Log" then
-				return {
-					Kind = "Magnitude",
-					Negative = data.Negative,
-					Reciprocal = data.Reciprocal,
-					Layer = 1,
-					LogScale = data.Top,
-				}
-			end
-			if data.Kind~="Layer" then return {Kind="NaN"} end
-			if data.LayerIsHyper then
-				local layerLog10Log10 = data.LayerLog10Log10
-				if layerLog10Log10 == nil then return {Kind = "NaN"} end
-				return {
-					Kind = "Layer",
-					Negative = data.Negative,
-					Reciprocal = data.Reciprocal,
-					LayerLog10Log10 = layerLog10Log10,
-					LayerIsHyper = true,
-					LayerIsLog = false,
-					Top = data.Top,
-				}
-			end
-			if data.LayerIsLog then
-				local layerLog10 = data.LayerLog10
-				if layerLog10 == nil then
-					return {Kind = "NaN"}
-				end
-				return {
-					Kind = "Layer",
-					Negative = data.Negative,
-					Reciprocal = data.Reciprocal,
-					LayerLog10 = layerLog10,
-					LayerIsLog = true,
-					Top = data.Top,
-				}
-			end
-			if not data.Layer then return {Kind="NaN"} end
-			local layer, top = normalizeLayerInput(data.Layer, data.Top, false)
-			if layer < 2 then
-				return {
-					Kind = "Magnitude",
-					Negative = data.Negative,
-					Reciprocal = data.Reciprocal,
-					Layer = 1,
-					LogScale = top,
-				}
-			end
-			return {
-				Kind = "Layer",
-				Negative = data.Negative,
-				Reciprocal = data.Reciprocal,
-				Layer = layer,
-				LayerIsLog = false,
-				Top = top,
-			}
 		end
 		local function lbEncodeOrdinaryLog(logScale: number): number
 			if logScale <= LB_ORDINARY_EXACT_LOG10 then
@@ -6414,33 +6266,6 @@ NanoNum.LB_SCOPE_VERSION = 3
 			local topBucket = LB_VERSION == 2 and lbLogLayerTopBucket(top) or 0
 			return LB_HYPER_LAYER_START + layerSlot * NanoNum.LB_LAYER_TOP_BUCKETS + topBucket
 		end
-		local function lbPositiveDeltaDescriptor(descriptor: BoardEntry): (number?, boolean?, boolean?)
-			if descriptor.Kind == "NaN" then
-				return nil, nil, nil
-			end
-			if descriptor.Kind == "Zero" then
-				return 0, false, false
-			end
-			if descriptor.Kind == "Infinity" then
-				return LB_POSITIVE_SPAN + 1, descriptor.Negative, false
-			end
-			local delta
-			if descriptor.Kind == "Magnitude" then
-				delta = lbEncodeOrdinaryLog(descriptor.LogScale)
-			elseif descriptor.LayerIsHyper then
-				delta = lbEncodeHyperLayer(descriptor.LayerLog10Log10 :: number, descriptor.Top)
-			elseif descriptor.LayerIsLog then
-				delta = lbEncodeLogLayer(descriptor.LayerLog10 :: number, descriptor.Top)
-			else
-				delta = lbEncodeLayer(descriptor.Layer :: number, descriptor.Top)
-			end
-			if delta < 0 then
-				delta = 0
-			elseif delta > LB_POSITIVE_SPAN then
-				delta = LB_POSITIVE_SPAN
-			end
-			return floor(delta), descriptor.Negative, descriptor.Reciprocal
-		end
 		local function lbFinalizeFiniteCode(delta: number, negative: boolean, reciprocal: boolean): number
 			if delta <= 0 then
 				return negative and -LB_ONE or LB_ONE
@@ -6456,16 +6281,6 @@ NanoNum.LB_SCOPE_VERSION = 3
 			end
 			positiveCode = floor(positiveCode)
 			return negative and -positiveCode or positiveCode
-		end
-		local function lbCodeFromDescriptor(descriptor: BoardEntry): number
-			local delta, negative, reciprocal = lbPositiveDeltaDescriptor(descriptor)
-			if delta == nil then
-				return 0
-			end
-			if descriptor.Kind == "Zero" then
-				return 0
-			end
-			return lbFinalizeFiniteCode(delta, negative == true, reciprocal == true)
 		end
 		local function lbCodeFromBufferFast(value: buffer): (number, boolean)
 			if LB_VERSION == 3 then
@@ -6619,7 +6434,7 @@ NanoNum.LB_SCOPE_VERSION = 3
 		NanoNum.isLBCode = isLBCodeFast
 		function NanoNum.tryLBEncode(value: any): (boolean, number)
 			local kind = typeof(value)
-			if kind ~= "buffer" and kind ~= "number" and kind ~= "string" then return false, 0 end
+			if kind ~= "buffer" and kind ~= "number" and kind ~= "string" and kind ~= "table" then return false, 0 end
 			if kind == "buffer" and not NanoNum.isValid(value) then return false, 0 end
 			-- Both coercion and encoding are guarded; a malformed input never throws.
 			local coerceOK, coerced = fastPcall(lbCoerce, value)
@@ -6629,9 +6444,19 @@ NanoNum.LB_SCOPE_VERSION = 3
 			return true, code
 		end
 		function NanoNum.lbencode(value: MathValue): number
-			if typeof(value) == "buffer" then
-				local code = lbCodeFromBufferFast(value)
+			local valueKind=typeof(value)
+			if valueKind=="buffer" then
+				local code=lbCodeFromBufferFast(value :: buffer)
 				return code
+			end
+			if LB_VERSION == 3 and valueKind == "number" and abs(value :: number) < huge then
+				local native=value :: number
+				if native == 0 then return 0 end
+				local magnitude = abs(native)
+				local reciprocal = magnitude < 1
+				local distance = if reciprocal then 1 / magnitude else magnitude
+				local delta = if distance <= NanoNum.LB_ORDINARY_EXACT_MAX then math.round((distance - 1) * NanoNum.LB_ORDINARY_SUBSLOTS) else lbEncodeOrdinaryLog(abs(log10(magnitude)))
+				return lbFinalizeFiniteCode(delta, native < 0, reciprocal)
 			end
 			local code = lbCodeFromBufferFast(lbCoerce(value))
 			return code
@@ -6763,118 +6588,36 @@ NanoNum.LB_SCOPE_VERSION = 3
 			end
 			return "hyper-layer"
 		end
+		-- Only the v2 codec pair survives installation. Public diagnostics use v3.
+		if LB_VERSION==2 then return end
+		local function checkedCode(value: MathValue): (number,boolean)
+			return lbCodeFromBufferFast(lbCoerce(value))
+		end
 		function NanoNum.lbinfo(value: MathValue): LBInfo
-			local v = if typeof(value) == "buffer" then value else lbCoerce(value)
-			if LB_VERSION == 3 then
-				local code, valid = lbCodeFromBufferFast(v)
-				local delta: number = abs(abs(code) - LB_ONE)
-				return {version=LB_VERSION, code=code, band=not valid and "nan" or (code==0 and "zero" or (abs(code)==LB_MAX and "infinity" or lbBandFromDelta(delta))), negative=code<0, reciprocal=code~=0 and abs(code)<LB_ONE, distanceFromOne=delta}
-			end
-			local descriptor = lbDescriptor(v)
-			if descriptor.Kind == "NaN" then
-				return {
-					version = LB_VERSION,
-					code = 0,
-					band = "nan",
-					negative = false,
-					reciprocal = false,
-					distanceFromOne = 0,
-				}
-			end
-			if descriptor.Kind == "Zero" then
-				return {
-					version = LB_VERSION,
-					code = 0,
-					band = "zero",
-					negative = false,
-					reciprocal = false,
-					distanceFromOne = NanoNum.LB_ONE,
-				}
-			end
-			if descriptor.Kind == "Infinity" then
-				local code = descriptor.Negative and -NanoNum.LB_MAX or NanoNum.LB_MAX
-				return {
-					version = LB_VERSION,
-					code = code,
-					band = "infinity",
-					negative = descriptor.Negative,
-					reciprocal = false,
-					distanceFromOne = LB_POSITIVE_SPAN,
-				}
-			end
-			local code = lbCodeFromDescriptor(descriptor)
-			local absCode: number = abs(code)
-			local delta: number = abs(absCode - LB_ONE)
-			return {
-				version = LB_VERSION,
-				code = code,
-				band = lbBandFromDelta(delta),
-				negative = descriptor.Negative,
-				reciprocal = descriptor.Reciprocal,
-				distanceFromOne = delta,
-			}
+			local code,valid=checkedCode(value)
+			local delta=abs(abs(code)-LB_ONE)
+			local label=if not valid then "nan" elseif code==0 then "zero" elseif abs(code)==LB_MAX then "infinity" else lbBandFromDelta(delta)
+			return {version=LB_VERSION,code=code,band=label,negative=code<0,reciprocal=code~=0 and abs(code)<LB_ONE,distanceFromOne=delta}
 		end
 		function NanoNum.lbquantize(value: MathValue): buffer
-			local code
-			if typeof(value) == "buffer" then
-				code = lbCodeFromBufferFast(value)
-			else
-				code = lbCodeFromBufferFast(lbCoerce(value))
-			end
-			if NanoNum.isNaN(value) then return makeSpecial(SPECIAL_NAN) end
+			local code,valid=checkedCode(value)
+			if not valid then return makeSpecial(SPECIAL_NAN) end
 			return NanoNum.lbdecode(code)
 		end
-		function NanoNum.lbSameBucket(a: MathValue, b: MathValue): boolean
-			local ca
-			local cb
-			if typeof(a) == "buffer" then
-				ca = lbCodeFromBufferFast(a)
-			else
-				ca = lbCodeFromBufferFast(lbCoerce(a))
-			end
-			if typeof(b) == "buffer" then
-				cb = lbCodeFromBufferFast(b)
-			else
-				cb = lbCodeFromBufferFast(lbCoerce(b))
-			end
-			return not NanoNum.isNaN(a) and not NanoNum.isNaN(b) and ca == cb
+		function NanoNum.lbSameBucket(a: MathValue,b: MathValue): boolean
+			local x,ok=checkedCode(a)
+			local y,valid=checkedCode(b)
+			return ok and valid and x==y
 		end
 		function NanoNum.lbRoundTripStable(value: MathValue): boolean
-			local code, valid
-			if typeof(value) == "buffer" then
-				code, valid = lbCodeFromBufferFast(value)
-			else
-				code, valid = lbCodeFromBufferFast(lbCoerce(value))
-			end
-			if not valid then
-				return false
-			end
-			local decoded = NanoNum.lbdecode(code)
-			local roundTrip = lbCodeFromBufferFast(decoded)
-			return roundTrip == code
+			local code,valid=checkedCode(value)
+			return valid and lbCodeFromBufferFast(NanoNum.lbdecode(code))==code
 		end
-		function NanoNum.lbCompare(a: MathValue, b: MathValue): number
-			local ca, validA
-			local cb, validB
-			if typeof(a) == "buffer" then
-				ca, validA = lbCodeFromBufferFast(a)
-			else
-				ca, validA = lbCodeFromBufferFast(lbCoerce(a))
-			end
-			if typeof(b) == "buffer" then
-				cb, validB = lbCodeFromBufferFast(b)
-			else
-				cb, validB = lbCodeFromBufferFast(lbCoerce(b))
-			end
-			if not validA or not validB then
-				return 0 / 0
-			end
-			if ca < cb then
-				return -1
-			elseif ca > cb then
-				return 1
-			end
-			return 0
+		function NanoNum.lbCompare(a: MathValue,b: MathValue): number
+			local x,ok=checkedCode(a)
+			local y,valid=checkedCode(b)
+			if not ok or not valid then return NAN end
+			return math.sign(x-y)
 		end
 	end
 	installLB(2)
@@ -6883,6 +6626,8 @@ NanoNum.LB_SCOPE_VERSION = 3
 	installLB(3)
 	NanoNum.lbdecodeV2 = decodeV2
 	NanoNum.lbencodeV2 = encodeV2
+	NanoNum.lbencodeEN = NanoNum.lbencode
+	function NanoNum.lbdecodeEN(encoded: number): ENPlus return NanoNum.toENPlus(NanoNum.lbdecode(encoded)) end
 end)()
 local TYPECHECKED_NANONUM = NanoNum;
 
@@ -7467,6 +7212,25 @@ local TYPECHECKED_NANONUM = NanoNum;
 	NanoNum.formatExact=formatExact
 	NanoNum.addExact=addExact
 	NanoNum.subExact=subExact
+	function NanoNum.roundExact(value: ExactDecimal, digits: number, mode: ExactRounding?): ExactDecimal
+		local v=validate(value)
+		if typeof(digits)~="number" or digits~=F(digits) or digits<1 or digits>100000 then error("NanoNum: invalid significant digits") end
+		local rounding=mode or "halfAway"
+		if rounding~="halfAway" and rounding~="halfEven" and rounding~="towardZero" then error("NanoNum: invalid rounding mode") end
+		local d=v.Digits
+		if #d<=digits then return {Sign=v.Sign,Digits=d,Exponent=v.Exponent,Approximate=v.Approximate} end
+		local nextDigit=B(d,digits+1)
+		local up=rounding~="towardZero" and (nextDigit>53 or (nextDigit==53 and (rounding=="halfAway" or B(d,digits)%2==1 or string.find(d,"[1-9]",digits+2)~=nil)))
+		d=S(d,1,digits)
+		if up then d=magAdd(d,"1") end
+		local exp=if #d>digits then integerAdd(v.Exponent,"1") else v.Exponent
+		return canonical(v.Sign,d,exp,true)
+	end
+	function NanoNum.sumExact(values: {ExactDecimal}): ExactDecimal
+		local result: ExactDecimal={Sign=0,Digits="0",Exponent="0",Approximate=false}
+		for i=1,#values do result=addExact(result,values[i]) end
+		return result
+	end
 	NanoNum.mulExact=mulExact
 	NanoNum.divExact=divExact
 	NanoNum.powIntExact=powIntExact
@@ -7474,7 +7238,7 @@ local TYPECHECKED_NANONUM = NanoNum;
 	NanoNum.exponentAddExact=integerAdd
 	NanoNum.exponentCompareExact=integerCompare
 	NanoNum.EXACT_MAX_SHIFT=MAX_SHIFT
-	NanoNum.EXACT_SCIENTIFIC_VERSION=3
+	NanoNum.EXACT_SCIENTIFIC_VERSION=4
 	NanoNum.lbencodeChecked=function(v: MathValue): (number,boolean)
 		local ok,code=NanoNum.tryLBEncode(v)
 		if not ok then return code,false end
