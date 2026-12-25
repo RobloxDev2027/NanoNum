@@ -4,7 +4,7 @@ Baseline: NanoNum 3.0.1, main commit 24ff70b0cff04908b94ad57d51de233e8bf0253f. T
 
 ## Result and release gate
 
-The final RC passed every counted runtime test. The original stock new analyzer reaches its 1,000 forced-constraint complexity budget on the full standalone module, producing cascading blocked-type diagnostics. Stock old strict analyzer produced zero diagnostics. A diagnostic copy of the same new analyzer, with only its forced-constraint budget increased from 1,000 to 10,000, also produced zero diagnostics; this is a budget diagnostic, not an unmodified-new-solver pass. The modified diagnostic executable is not distributed. Bytecode and native compilation succeeded. Roblox Studio/live tests have not been run. Release candidate stays separate from stable main until the stock analyzer and Studio gates can be closed.
+The final RC passed every counted runtime test. The original stock new analyzer reaches its 1,000 forced-constraint complexity budget on the full standalone module, producing cascading blocked-type diagnostics. Stock old strict analyzer produced zero diagnostics. A diagnostic copy of the same new analyzer, with only its forced-constraint budget increased from 1,000 to 10,000, also produced zero diagnostics; this is a budget diagnostic, not an unmodified-new-solver pass. The modified diagnostic executable is not distributed. Bytecode and native compilation succeeded. Roblox Studio/live tests have not been run. The candidate is published on main for evaluation and remains a release candidate until the stock analyzer and Studio gates can be closed. NanoNum 3.0.1 remains the last stable baseline.
 
 ## Runtime evidence
 
