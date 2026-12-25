@@ -1,0 +1,7 @@
+case | count | max absolute | max relative | max ULP vs nearest f64 | worst relative input
+near subtraction | 2000 | 0 | 0 | 0 | 
+sqrt | 2000 | 1.4209950759129458e-14 | 1.0671223670467853e-16 | 0 | sqrt(17598.162140954504)
+ln | 2000 | 8.879794975641571e-16 | 1.0476563721529904e-16 | 0 | ln(4631.6821250965695)
+series | 2000 | 49767.92488416592 | 3.037693118302294e-16 | 2.0 | geometricSeries(44420.94179512452,1.00000001,34)
+compound | 2000 | 6.560284274155135 | 1.992797607046379e-16 | 1.0 | compound(35260.37233881342,9.99999993922529e-09,59)
+Million multiplies vs binary64 input at Decimal precision 110, relative error 4.0089381212452195e-14

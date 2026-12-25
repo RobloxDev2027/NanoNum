@@ -1,5 +1,12 @@
 # NanoNum changelog
 
+## 3.2.0-rc.3
+- Optimize Unicode superscripts with bounded immutable digit-pair tables; reduce common decimal formatting and grouping work across all profile styles.
+- Direct dispatch for reusable unlimited profiles and skip duplicate width checks.
+- Avoid temporary buffers for supported finite/log tetration and finite progress/change labels.
+- Preserve RC.2 display output, rounding, API, format-6 saves and LB2/LB3; no per-value memoization or new persistence fields.
+- Stock new-solver complexity and live Studio validation remain release gates.
+
 ## 3.2.0-rc.2
 - Correct new formatter EN significant digits, precision, padding, localized tetration heights, single signed changes, and sign-aware width fallback.
 - Reject invalid false-valued configuration fields.

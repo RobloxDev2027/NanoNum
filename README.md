@@ -2,20 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.2-orange)
+![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.3-orange)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.2
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.3
 
-> v3.2.0-rc.2 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.2-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
+> v3.2.0-rc.3 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.3-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [What's new in v3.2.0-rc.3](#whats-new-in-v320-rc3)
 - [What's new in v3.2.0-rc.2](#whats-new-in-v320-rc2)
 - [What's new in v3.2.0-rc.1](#whats-new-in-v320-rc1)
 - [What's new in v3.1.0-rc.1](#whats-new-in-v310-rc1)
@@ -53,6 +54,39 @@ print(NanoNum.VERSION)
 ```
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.2.0-rc.3
+
+- Faster Unicode superscript conversion through small immutable digit-pair lookup tables.
+- Shared exact decimal-piece rendering for common grouped, suffix, scientific, engineering and EN display paths, including padded decimal profiles.
+- Reusable profiles dispatch directly without repeating configuration or unnecessary width checks; bounded labels skip duplicate precision attempts.
+- Native finite/logarithmic tetration display and native finite progress/change arithmetic avoid temporary buffers; promoted cases retain the original fallbacks.
+- Faster EN scalar, Roman and localized label paths.
+- No new public API or save format. Display output is checked byte-for-byte against RC.2, including Unicode, locale, rounding, extreme and width-limited cases.
+
+The final paired CLI benchmark improved all 58 measured workloads. Representative mixed-input formatting:
+
+| Style | RC.2 ns/op | RC.3 ns/op | Less time |
+|---|---:|---:|---:|
+| auto | 1115 | 653 | 41.4% |
+| grouped | 1441 | 737 | 48.9% |
+| standard | 989 | 579 | 41.4% |
+| scientific | 1865 | 919 | 50.7% |
+| engineering | 938 | 598 | 36.3% |
+| exponent | 1112 | 682 | 38.6% |
+| compactExponent | 1208 | 789 | 34.7% |
+| en | 1404 | 724 | 48.4% |
+| unicode | 1218 | 644 | 47.1% |
+| tetration | 1648 | 917 | 44.4% |
+| extended | 900 | 573 | 36.3% |
+| hybrid | 1041 | 668 | 35.8% |
+| alphabetic | 1180 | 688 | 41.7% |
+| metric | 1132 | 565 | 50.1% |
+| roman | 1412 | 909 | 35.6% |
+| romanextended | 1557 | 1023 | 34.3% |
+
+See [all benchmark results](qa/results-322/bench.tsv) and [verification](VERIFICATION.md). These are sampled CLI timings, not Studio performance guarantees. Module-load allocation increased by 17 KiB in the separate-process measurement; persistent save size is unchanged.
+
 
 ## What's new in v3.2.0-rc.2
 
@@ -391,4 +425,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.2.0-rc.2 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.2.0-rc.3 · Roblox Luau · Performance, numerical range and compact storage.
