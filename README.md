@@ -1,438 +1,349 @@
 # NanoNum
 
-**High-performance, buffer-based numerical engine for Roblox Luau.**
+**Fast, compact large-number arithmetic for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.4-orange)
-![Language](https://img.shields.io/badge/language-Luau-00A2FF)
+![Version](https://img.shields.io/badge/version-3.2.0--rc.4-orange)
+![Luau](https://img.shields.io/badge/Luau-strict%20%7C%20native-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
-NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
+NanoNum is a standalone numerical engine for simulator economies, incremental games, large-number progression and compact persistence. It combines native binary64 arithmetic, compact integer buffers, logarithmic and layered numbers, exact decimal operations, and configurable UI formatting.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.4
+**Current version: 3.2.0-rc.4**
 
-> v3.2.0-rc.4 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.4-QA.zip). Both unmodified Luau 0.750 strict analyzers (new and old solver) now pass. Roblox Studio and live DataStore/OrderedDataStore testing remain pending; an opt-in QA probe is included.
+[Module source](NanoNum.lua) · [Roblox ModuleScript](NanoNum-v3.2.0-rc.4.rbxmx) · [QA archive](qa/NanoNum-v3.2.0-rc.4-QA.zip) · [Verification](VERIFICATION.md) · [Changelog](CHANGELOG.md)
 
-## Contents
-
-- [Installation](#installation)
-- [Quick start](#quick-start)
-- [What's new in v3.2.0-rc.4](#whats-new-in-v320-rc4)
-- [What's new in v3.2.0-rc.3](#whats-new-in-v320-rc3)
-- [What's new in v3.2.0-rc.2](#whats-new-in-v320-rc2)
-- [What's new in v3.2.0-rc.1](#whats-new-in-v320-rc1)
-- [What's new in v3.1.0-rc.1](#whats-new-in-v310-rc1)
-- [What's new in v3.0.0](#whats-new-in-v300)
-- [API guide](#api-guide)
-- [Precision and numerical range](#precision-and-numerical-range)
-- [Performance](#performance)
-- [Verification](#verification)
-- [Storage and migration](#storage-and-migration)
-- [Contributing](#contributing)
+[Install](#installation) · [Quick start](#quick-start) · [Formats](#number-formats) · [Economy](#game-economy-examples) · [Saving](#saving-and-loading) · [API](#api-at-a-glance)
 
 ## Installation
 
-1. Open [NanoNum.lua](NanoNum.lua) and copy the source.
-2. Create a ModuleScript named `NanoNum` in `ReplicatedStorage` in Roblox Studio.
-3. Paste the source into that ModuleScript and require it from your script.
+1. Copy the contents of [NanoNum.lua](NanoNum.lua) into a ModuleScript named `NanoNum` in `ReplicatedStorage`, or import the [Roblox ModuleScript](NanoNum-v3.2.0-rc.4.rbxmx).
+2. Require the module from your Script or LocalScript.
 
-No external modules are required. NanoNum uses Luau's buffer APIs and includes strict typing, native code generation and optimization directives.
+```luau
+--!strict
+local N = require(game:GetService("ReplicatedStorage"):WaitForChild("NanoNum") :: ModuleScript)
+```
+
+No external dependencies are required. All examples below use this `N` reference.
 
 ## Quick start
 
 ```luau
---!strict
---!optimize 2
+local balance = N.new("1e1000")
+local reward = N.new("5e999")
 
-local NanoNum = require(game:GetService("ReplicatedStorage"):WaitForChild("NanoNum"))
+local total = N.add(balance, reward)
 
-local balance = NanoNum.new("1e1000")
-local reward = NanoNum.new("5e999")
-local total = NanoNum.add(balance, reward)
-
-print(NanoNum.formatScientific(total, 2))
-print(NanoNum.gt(total, balance))
-print(NanoNum.VERSION)
+print(N.formatWith(total, "scientific")) -- 1.5e1000
+print(N.gt(total, balance))              -- true
+print(N.VERSION)                        -- 3.2.0-rc.4
 ```
 
-Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+Arithmetic accepts native numbers, numerical strings, NanoNum buffers and supported EN tables. Most operations return **buffers**, not Luau numbers.
 
-## What's new in v3.2.0-rc.4
+- Use `N.new(value)` or `N.compile(value)` to prepare reusable values.
+- Use NanoNum's arithmetic and comparison functions rather than Lua operators on buffers.
+- Treat returned buffers as immutable. `new(buffer)` can reuse the same buffer.
+- Use `toNumberSafe` when you need a native number; keep large balances in NanoNum.
 
-- Stock Luau new and old strict solvers pass without disabling strict checking or increasing the analyzer budget. Explicit local types reduce inference complexity.
-- Checked packed messages reject extra physical bytes and nonzero unused final bits when an explicit bit length is supplied; the legacy zero-padded empty representation remains accepted with omitted length.
-- Reject impossible structural layer coordinates, malformed layer-top ranges, and invalid packed arguments. A failed tryCompile returns false, nil.
-- Preserve smaller residual terms during exact opposite-sign cancellation in sums, means and harmonic means, and exact reciprocal cancellation in products and geometric means.
-- Deterministic fuzz checks cover malformed buffers, packed streams, EN tables/strings, leaderboard encodings and old format-6 data.
-- Retain the same public API, display profiles, format-6 wire layout and LB2/LB3 encoding. Real Studio DataStore testing remains opt-in in a separate QA place.
+## Number formats
 
-## What's new in v3.2.0-rc.3
+Use `formatWith(value, options?)` for configurable labels, or create a reusable formatter for frequently updated UI.
 
-- Faster Unicode superscript conversion through small immutable digit-pair lookup tables.
-- Shared exact decimal-piece rendering for common grouped, suffix, scientific, engineering and EN display paths, including padded decimal profiles.
-- Reusable profiles dispatch directly without repeating configuration or unnecessary width checks; bounded labels skip duplicate precision attempts.
-- Native finite/logarithmic tetration display and native finite progress/change arithmetic avoid temporary buffers; promoted cases retain the original fallbacks.
-- Faster EN scalar, Roman and localized label paths.
-- No new public API or save format. Display output is checked byte-for-byte against RC.2, including Unicode, locale, rounding, extreme and width-limited cases.
+### All 16 styles
 
-The final paired CLI benchmark improved all 58 measured workloads. Representative mixed-input formatting:
+The following are verified RC.4 outputs using `{Style = style, Decimals = 2}`.
 
-| Style | RC.2 ns/op | RC.3 ns/op | Less time |
-|---|---:|---:|---:|
-| auto | 1115 | 653 | 41.4% |
-| grouped | 1441 | 737 | 48.9% |
-| standard | 989 | 579 | 41.4% |
-| scientific | 1865 | 919 | 50.7% |
-| engineering | 938 | 598 | 36.3% |
-| exponent | 1112 | 682 | 38.6% |
-| compactExponent | 1208 | 789 | 34.7% |
-| en | 1404 | 724 | 48.4% |
-| unicode | 1218 | 644 | 47.1% |
-| tetration | 1648 | 917 | 44.4% |
-| extended | 900 | 573 | 36.3% |
-| hybrid | 1041 | 668 | 35.8% |
-| alphabetic | 1180 | 688 | 41.7% |
-| metric | 1132 | 565 | 50.1% |
-| roman | 1412 | 909 | 35.6% |
-| romanextended | 1557 | 1023 | 34.3% |
-
-See [all benchmark results](qa/results-322/bench.tsv) and [verification](VERIFICATION.md). These are sampled CLI timings, not Studio performance guarantees. Module-load allocation increased by 17 KiB in the separate-process measurement; persistent save size is unchanged.
-
-
-## What's new in v3.2.0-rc.2
-
-- Correct EN scalar and layered-top significant digits, padding and 0–12 decimal precision.
-- Localize approximate tetration heights, honor significant digits, and preserve a single sign in change labels.
-- Account for the forced positive change sign during character-budget fallback, instead of prematurely returning an ellipsis.
-- Reject invalid false-valued numeric and string options instead of silently applying defaults.
-- Preserve finite products through temporary subnormal or overflowing intermediates with a scaled binary mantissa and exponent.
-- Cancel exact opposite finite inputs before evaluating overflowing harmonic-mean reciprocals.
-- Keep distinct layered coordinates at the 308–308.2547 normalization boundary instead of clipping them to 308.
-- No new public API or binary record layout. Existing stored buffers remain readable; upgrade all writers before using newly distinguished boundary values.
-
-## What's new in v3.2.0-rc.1
-
-- Configurable `formatWith` and reusable `createFormatter` profiles.
-- Significant digits, adjustable suffix/scientific thresholds, compact exponents, custom suffixes, Unicode scientific and tetration displays.
-- Localized decimal/grouping separators, sign and zero-padding options, and Unicode character budgets.
-- Progress and change labels with signed percentages and explicit undefined-ratio handling.
-- Pure display extension: existing format styles, EN/EN+ string serialization, format 6 and leaderboard encodings remain unchanged.
-
-## What's new in v3.1.0-rc.1
-
-- Adaptive display with grouped numbers, compact exponents and normalized EN layer presentation.
-- Strict EternityNum strings, including signed zero-layer exponents and signed nonzero layers, plus named EN table imports.
-- Existing `toString(value)`, `toStringEN(value)`, EN+ and all legacy format styles remain available unchanged.
-- Compensated, overflow-resistant geometric means and stable weighted interpolation for promoted operands.
-- Binary format 6 and LB2/LB3 remain compatible; no save migration is required.
-
-## What's new in v3.0.0
-
-| Area | Improvement |
-| --- | --- |
-| Arithmetic | Direct paired-f64 paths, faster buffer comparison and optimized geometric series calculations |
-| Parsing | Rejects embedded NUL bytes, bounds recursive expressions and handles long decimal coefficients more safely |
-| Caching | Retains hot entries across isolated misses; exposes cache counters and an explicit reset |
-| Formatting | Corrects scientific rounding, suffix transitions and grouped-number carry; adds grouped and percent formats |
-| Game economy | Adds arithmetic-series purchase estimation and bulk purchases |
-| API | Ten additional callable entries, including `new`, `average`, `compareBB` and `neq` |
-| Compatibility | Retains binary format 6, EN+ conversions, LB3 and explicit legacy LB2 decoding |
-| Maintainability | Consolidates duplicate decoding and string adapters while retaining existing public API types |
-
-The update favors correctness and measured improvements over changing existing storage formats. Some workloads, notably parsing, are slower in the reported CLI benchmark.
-
-## API guide
-
-The following is a practical overview, not an exhaustive signature reference. See the exported types and implementations in [NanoNum.lua](NanoNum.lua).
-
-### Construction, conversion and inspection
-
-| Function | Purpose |
-| --- | --- |
-| `new(value)`, `compile(value)` | Convert a supported value into a NanoNum buffer |
-| `fromNumber(value)`, `fromString(value, suffixType?)` | Construct from native numbers or text |
-| `fromScientific(mantissa, exponent)`, `fromLog10(exponent, negative?)` | Construct using scientific or logarithmic coordinates |
-| `fromLayer`, `fromLayerLog10`, `fromLayerLog10Log10` | Construct promoted layered values |
-| `toNumber(value)`, `toNumberSafe(value)` | Convert to a native number, using the safe variant when native representation matters |
-| `toString(value)`, `toEN(value)`, `toENPlus(value)` | Convert to text or EN representations |
-| `fromEN`, `fromENPlus`, `tryFromEN` | Import supported EN representations |
-| `components(buffer)`, `inspect(buffer)` | Inspect the numerical record |
-| `bitLength(buffer)`, `byteLength(buffer)` | Inspect storage size |
-| `engineInfo()` | Inspect engine version and capabilities |
-
-### Arithmetic, comparison and utilities
-
-| Category | Selected functions |
-| --- | --- |
-| Arithmetic | `add`, `sub`, `mul`, `div`, `pow`, `mulAdd`, `reciprocal` |
-| Comparison | `compare`, `compareBB`, `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `approxEq` |
-| Classification | `isFinite`, `isNaN`, `isInfinite`, `isZero`, `isInteger`, `sign` |
-| Rounding | `floor`, `ceil`, `trunc`, `round`, `frac`, `mod`, `divmod` |
-| Bounds | `abs`, `neg`, `min`, `max`, `clamp` |
-| Exponential math | `sqrt`, `cbrt`, `root`, `log10`, `ln`, `log2`, `exp`, `pow10` |
-| Aggregates | `sum`, `product`, `mean`, `average`, `geometricMean`, `harmonicMean` |
-| Advanced math | `factorial`, `gamma`, `beta`, `tetrate`, `tetrate10`, `slog`, `iteratedExp10`, `iteratedLog10` |
-
-### Number formatting
+| Style | Example input | Output |
+|---|---|---|
+| `auto` | 1234567.89 | 1.23M |
+| `grouped` | 1234.56 | 1,234.56 |
+| `standard` | 1234567.89 | 1.23M |
+| `scientific` | 1234567.89 | 1.23e6 |
+| `engineering` | 12345678.9 | 12.35e6 |
+| `exponent` | 1234567.89 | 1.23E6 |
+| `compactExponent` | "1.25e3400" | 1.25e3.4K |
+| `en` | "E(3)12.3456789" | E(3)12.35 |
+| `unicode` | "1.25e999" | 1.25 × 10⁹⁹⁹ |
+| `tetration` | N.tetrate10(1000) | 10 ↑↑ 1000 |
+| `extended` | 1234567.89 | 1.23m |
+| `hybrid` | 1234567.89 | 1.23m |
+| `alphabetic` | 1234567.89 | 1.23ab |
+| `metric` | 1234567.89 | 1.23M |
+| `roman` | 42 | XLII |
+| `romanextended` | 12000 | (XII) |
 
 ```luau
-local value = NanoNum.new(1234567.89)
-
-print(NanoNum.formatStandard(value, 2))
-print(NanoNum.formatScientific(value, 2))
-print(NanoNum.formatEngineering(value, 2))
-print(NanoNum.formatGrouped(value, 2))
-print(NanoNum.formatPercent(0.125, 2))
+print(N.formatWith(1234567, {SignificantDigits = 4})) -- 1.235M
+print(N.formatWith("1.25e999", "unicode"))            -- 1.25 × 10⁹⁹⁹
+print(N.formatWith(N.tetrate10(1000), "tetration"))   -- 10 ↑↑ 1000
+print(N.formatWith("E(3)12.3456789", {
+    Style = "en",
+    SignificantDigits = 3,
+}))                                                  -- E(3)12.3
 ```
 
-Supported suffix-format names for `format(value, decimalPlaces?, suffixType?)`:
+### Reusable UI formatter
 
-`standard` · `extended` · `hybrid` · `alphabetic` · `metric` · `exponent` · `scientific` · `engineering` · `roman` · `romanextended`
-
-### Configurable formatting profiles (3.2)
+Create the formatter once, then reuse it when a balance or other value changes. Use dot calls, not colon calls.
 
 ```luau
-local cash = NanoNum.createFormatter({
+local Cash = N.createFormatter({
+    Style = "auto",
     SignificantDigits = 4,
     CustomSuffixes = {[2] = "Million"},
     Locale = "en-US",
     MaxChars = 16,
 })
 
-print(cash.format(1234567))         -- 1.235Million
-print(cash.progress(12.5e6, 100e6)) -- 12.5Million / 100Million (12.5%)
-print(cash.change(100, 115))        -- +15 (+15%)
-
-print(NanoNum.formatWith(1234567, {SignificantDigits = 4})) -- 1.235M
-print(NanoNum.formatWith("1.25e3400", "scientific"))         -- 1.25e3400
-print(NanoNum.formatWith("1.25e3400", {Style = "compactExponent"})) -- 1.25e3.4K
-print(NanoNum.formatWith(NanoNum.tetrate10(1000), "tetration"))     -- 10 ↑↑ 1000
-print(NanoNum.formatWith("1.25e999", "unicode"))             -- 1.25 × 10⁹⁹⁹
-print(NanoNum.formatWith(1234.56, {Locale = "de-DE"}))       -- 1.234,56
-print(NanoNum.formatProgress(12.5e6, 100e6))                -- 12.5M / 100M (12.5%)
-print(NanoNum.formatChange(100, 115))                       -- +15 (+15%)
+print(Cash.format(1234567))             -- 1.235Million
+print(Cash.progress(12.5e6, 100e6))     -- 12.5Million / 100Million (12.5%)
+print(Cash.change(100, 115))            -- +15 (+15%)
 ```
 
-`createFormatter(options?)` snapshots the supplied options and suffix table; reuse its dot-call methods `format(value)`, `progress(current,total)`, and `change(previous,current)` for frequently updated UI. `formatWith(value, options?)`, `formatProgress`, and `formatChange` are convenient top-level wrappers. Pass a preset name or an options table. Existing fast formatters are unchanged.
+For a TextLabel, assign `CashLabel.Text = Cash.format(balance)` whenever the balance changes. The formatter snapshots the options and suffix map; it does not cache player balances.
 
-| Option | Meaning / default |
+### Options
+
+| Option | Description |
 |---|---|
+| `Style` | Any of the 16 styles above; default `"auto"` |
 | `Preset` | game, compact, precise, scientific, eternity, unicode, tetration, grouped |
-| `Style` | auto (default), grouped, standard, scientific, engineering, exponent, compactExponent, en, unicode, tetration, or existing suffix families |
-| `Decimals` | 0–12; default 2; auto may extend fractional precision for tiny nonzero values |
+| `Decimals` | 0–12 decimal places; default 2 |
 | `SignificantDigits` | 1–12 significant digits; overrides decimal places for numeric/mantissa formatting |
-| `SuffixAt` | decimal exponent for suffix transition; default 6 in auto and 3 otherwise |
-| `ScientificAt` | decimal exponent to switch to scientific; default 309 in auto and 3000 otherwise |
-| `CompactExponent` | compress exponent descriptors (e.g. 3.4K); enabled by default for auto/compactExponent |
-| `CustomSuffixes` | keys are powers of 1000 (1 = thousands, 2 = millions, etc.); values are display-only strings |
-| `MaxChars` | 1–4096 Unicode codepoints; lowers precision and tries compact scientific before displaying an ellipsis |
-| `Locale` | en-US, de-DE, fr-FR; defaults to en-US |
-| `GroupSeparator`, `DecimalSeparator` | custom overrides; empty grouping separator disables groups |
-| `TrimZeros`, `ShowPlus` | default true and false respectively |
-
-Compact exponent descriptors and rounded values are display approximations, not serialization. Tetration notation emits an approximation marker for heights that do not exactly reconstruct the represented value; tiny reciprocals retain their direction. Character budgets count Unicode codepoints, not screen pixels, and constrain individual value labels (a complete progress/change string can be longer). Progress percentages are current divided by total, and change percentages use the absolute previous value; the forced change sign is included in the individual character budget; undefined ratios display `N/A`. For persistence use existing EN+ or format-6 binary APIs.
-
-### Adaptive and EternityNum-compatible formatting
+| `SuffixAt` | Decimal exponent for suffix transition; auto defaults to 6, other styles to 3 |
+| `ScientificAt` | Decimal exponent for scientific fallback; auto defaults to 309, other styles to 3000 |
+| `CompactExponent` | Shortens large exponent descriptors; enabled by default in auto and compactExponent |
+| `CustomSuffixes` | Group index to display suffix; 1 = thousands, 2 = millions, 3 = billions |
+| `MaxChars` | 1–4096 Unicode codepoints per value label; reduces precision or returns an ellipsis |
+| `Locale` | en-US, de-DE, fr-FR |
+| `GroupSeparator` | Override grouping separator; empty string disables grouping |
+| `DecimalSeparator` | Override decimal separator |
+| `TrimZeros` | Trim trailing decimal zeros; default true |
+| `ShowPlus` | Show positive signs; default false |
 
 ```luau
-print(NanoNum.formatAuto(1234.56))                 -- 1,234.56
-print(NanoNum.formatAuto(1e6))                     -- 1M
-print(NanoNum.formatAuto("1e1000000"))              -- 1e1M
-print(NanoNum.formatAuto("1e-1000"))                -- 1e-1k
-print(NanoNum.formatEN("1e999"))                    -- 1e999
-print(NanoNum.formatEN("E(3)42"))                   -- E(3)42
-print(NanoNum.toString("1e999", "EN"))              -- 1;999
-print(NanoNum.toString(-5, "EN"))                   -- 0;-5
+print(N.formatWith(1234.56, {Locale = "de-DE"})) -- 1.234,56
+print(N.formatWith(12345.678, {
+    Style = "scientific",
+    SignificantDigits = 8,
+    MaxChars = 8,
+})) -- 1.2346e4
 
-local imported = NanoNum.fromEN({Sign = -1, Layer = 1, Exp = 999})
-local ok, serialized = NanoNum.tryToStringEN(imported)
-if ok then
-    print(serialized)                              -- -1;999
-end
+print(N.formatProgress(12.5e6, 100e6)) -- 12.5M / 100M (12.5%)
+print(N.formatChange(100, 115))         -- +15 (+15%)
 ```
 
-`formatAuto` and `formatEN` are display functions, not save formats. Strict `toString(value, "EN")` emits the signed `layer;exponent` syntax supported by the tested EternityNum reader. It raises an error for unsupported coordinates or negative infinity; `tryToStringEN` returns false, nil instead. Conversion to EN's normalized floating coordinates may round, even when the magnitude and sign are preserved. `toString(value, "EN+")` is the existing NanoNum EN+ serialization and retains extension descriptors, reciprocal flags, and the wider range. Use format-6 buffers for persistent data.
+Approximate tetration heights contain an approximation marker. Character limits count codepoints, not rendered pixel width. Complete progress/change strings can exceed the individual label budget. Undefined percentages display `N/A`.
 
-The original EternityNum writer in the tested implementation does not preserve every negative sign; NanoNum's strict writer deliberately emits signed fields that its reader accepts. Other EN forks may use different limits. Named `{Sign, Layer, Exp}` and positional `{sign, layer, exponent}` imports are supported; mixed layouts are rejected.
+**Formatting is for display only.** Rounded labels, compact exponents and suffixes are not lossless save formats.
 
-Additional helpers include `formatGrouped`, `formatPercent`, `formatTime`, `formatClock`, `parseTime`, `formatRate`, `formatBytes`, `formatOrdinal` and `formatSigned`. Formatting is intended for display, not lossless storage.
+Legacy formatters such as `formatStandard`, `formatScientific`, `formatEngineering`, `formatAuto` and `formatEN` remain available. Their precision arguments follow their existing behavior.
 
-### Simulator and incremental-game economies
+## Game economy examples
+
+### Bulk purchasing
+
+Let the module calculate the amount a player can afford, the total price and the remaining balance.
 
 ```luau
-local cash = NanoNum.new(1000)
-local count, cost, remaining = NanoNum.bulkBuyGeometric(cash, 10, 1.15, 0)
+local count, cost, remaining = N.bulkBuyGeometric(100, 10, 2, 0)
 
-print(NanoNum.toString(count))
-print(NanoNum.formatStandard(cost, 2))
-print(NanoNum.formatStandard(remaining, 2))
+print(N.toString(count))     -- 3
+print(N.toString(cost))      -- 70
+print(N.toString(remaining)) -- 30
 
-local arithmeticCount, arithmeticCost, arithmeticRemaining = NanoNum.bulkBuyArithmetic(100, 10, 5)
+local amount, price, leftover = N.bulkBuyArithmetic(100, 10, 5)
+
+print(N.toString(amount))   -- 5
+print(N.toString(price))    -- 100
+print(N.toString(leftover)) -- 0
 ```
 
-- **Geometric growth:** `geometricCost`, `geometricSeries`, `nextGeometricCost`, `maxAffordableGeometric`, `bulkBuyGeometric`.
-- **Arithmetic growth:** `arithmeticSeries`, `maxAffordableArithmetic`, `bulkBuyArithmetic`.
-- **Progression curves:** `compound`, `softcap`, `inverseSoftcap`, `diminishingReturns`, `inverseDiminishingReturns`.
+Geometric arguments are cash, base price, growth multiplier and existing owned count. Arithmetic arguments are cash, first price and price increment. Keep authoritative balances, purchase validation and reward calculations on the server.
 
-The arithmetic purchasing API expects finite nonnegative cash and price step, and a positive first price. Invalid parameters yield NaN. Verify purchases using the same pricing model and keep authoritative balances and purchase validation on the server.
-
-### Fast paths and raw arithmetic
-
-Use the typed `fast` namespace when input types are known. The suffixes identify number (N), buffer (B) and string (S) operand paths. For example:
+### Very large numbers
 
 ```luau
-local a = NanoNum.new(1250)
-local b = NanoNum.new(250)
+local tower = N.tetrate10(1000)
+print(N.formatWith(tower, "tetration")) -- 10 ↑↑ 1000
 
-local total = NanoNum.fast.addBB(a, b)
-local nativeInputs = NanoNum.fast.addNN(1250, 250)
-local order = NanoNum.compareBB(total, nativeInputs)
+local a = N.new("E(3)42")
+local total = N.sum({a, 1, N.neg(a)})
+print(N.toString(total)) -- 1
 ```
 
-The frozen `raw` API exposes opaque numerical triples, useful for computation-heavy loops that do not need a buffer result after every operation.
-
-```luau
-local a1, a2, a3 = NanoNum.raw.fromNumber(1250)
-local b1, b2, b3 = NanoNum.raw.fromNumber(250)
-local c1, c2, c3 = NanoNum.raw.add(a1, a2, a3, b1, b2, b3)
-local total = NanoNum.raw.encode(c1, c2, c3)
-```
-
-Keep all three components together and encode at the boundary. Treat returned buffers as immutable; `new(buffer)` can reuse the supplied buffer.
-
-### Cache management
-
-```luau
-local entries, hits, misses, evictions = NanoNum.parseCacheInfo()
-NanoNum.clearParseCache()
-```
-
-The bounded parser cache stores immutable byte strings and returns independent buffers. A full cache retains hot entries across isolated misses and clears after sustained eligible misses. Large scans can still be unfavorable; precompile constants for tight loops.
+RC.4 preserves residual terms when exactly matching opposite-sign or reciprocal promoted values cancel in aggregates. It does not guarantee arbitrary precision for all nearby layered values.
 
 ## Precision and numerical range
 
-NanoNum separates range from significant-digit precision:
+| Representation | Purpose |
+|---|---|
+| Compact integers | Efficient safe-range integer records |
+| Native binary64 | Round-trip finite Luau numbers |
+| Logarithmic | Magnitudes outside native floating-point range |
+| Layered / log-layer / hyper-layer | Much larger finite coordinate ranges |
+| ExactDecimal | Explicit decimal-string arithmetic |
 
-| Representation | Intended use |
-| --- | --- |
-| Compact signed integer records | Efficient storage of small and safe-range integers |
-| Native binary64 records | Preserve finite Luau numbers on numerical round-trip |
-| Logarithmic and layered coordinates | Represent magnitudes beyond native floating-point range |
-| ExactDecimal | Explicit decimal-string arithmetic where preserving significant digits matters |
+Safe integers extend through 2^53 − 1. Layer, log-layer and double-log-layer coordinates each have a configured ceiling of 1e308. Coordinate range is not significant-digit precision: adjacent large values may be indistinguishable.
 
-Finite integers through 2^53 − 1 are within the native safe integer range. The layered engine supports layer, log-layer and double-log-layer coordinates, each with a configured coordinate ceiling of 1e308. These are coordinate limits, **not** guarantees that every nearby value or decimal digit at those magnitudes is distinguishable.
+### Exact decimals
 
-Ordinary arithmetic remains approximate where floating-point or promoted representations require it. Negative zero canonicalizes to zero. Check finiteness and compare values before converting huge numbers to native numbers.
-
-### Exact decimal arithmetic
-
-```luau
-local a = NanoNum.fromStringExact("0.1")
-local b = NanoNum.fromStringExact("0.2")
-local sum = NanoNum.addExact(a, b)
-
-print(NanoNum.formatExact(sum))
-
-local rounded = NanoNum.roundExact(sum, 2, "halfEven")
-```
-
-Other exact functions include `subExact`, `mulExact`, `divExact`, `powIntExact`, `compareExact`, `sumExact` and exact exponent operations.
-
-The decimal record includes sign, digit string, exponent string and an optional `Approximate` flag. Preserve that flag and do not mix ordinary and exact arithmetic as if they had identical guarantees. Exact division defaults to 40 digits and caps precision at 10,000 digits; exact addition limits alignment shifts to 100,000. Significant-digit rounding supports 1–100,000 digits with `halfAway`, `halfEven` or `towardZero`.
-
-## Performance
-
-The following are **native Luau CLI** benchmark medians from the v3.0.0 candidate verification report, compared with v2.7.0. Lower is better.
-
-| Operation | v2.7.0 | v3.0.0 | Latency change |
-| --- | ---: | ---: | ---: |
-| `fromNumber` | 86.64 ns | 71.10 ns | −17.9% |
-| `toNumber` | 31.76 ns | 27.10 ns | −14.7% |
-| `add` | 92.92 ns | 88.62 ns | −4.6% |
-| `sub` | 96.85 ns | 84.38 ns | −12.9% |
-| `mul` | 99.13 ns | 83.07 ns | −16.2% |
-| `div` | 93.61 ns | 84.97 ns | −9.2% |
-| `compare` | 62.22 ns | 36.35 ns | −41.6% |
-| `eq` | 82.53 ns | 58.20 ns | −29.5% |
-| Geometric series | 752.39 ns | 147.98 ns | −80.3% |
-| Scientific formatting | 61.86 ns | 65.71 ns | +6.2% |
-| Warm parsing | 106.73 ns | 117.62 ns | +10.2% |
-| Streaming parsing | 147.72 ns | 158.38 ns | +7.2% |
-| Mixed arithmetic | 217.07 ns | 207.92 ns | −4.2% |
-
-**Method:** Luau CLI at optimization level 2; four warmup batches and 20 measured batches of 50,000 calls per operation; alternating baseline/candidate order; checksum consumption included. Binary arithmetic benchmarks used paired f64 buffers. Series pricing used 50 terms at a ratio of 1.05. These are repeat-run medians, not universal worst-case bounds or Roblox Studio timings. Earlier measurements varied, and no performance advantage over other libraries is established.
-
-### Memory and source size
-
-| Measurement | v2.7.0 | v3.0.0 candidate |
-| --- | ---: | ---: |
-| Source lines | 7,654 | 7,254 |
-| CLI compiled binary | 479,012 B | 471,745 B |
-| Sampled mixed-workload heap high | 6,395 KiB | 6,212 KiB |
-| Heap after forced collection | 1,826 KiB | 1,826 KiB |
-
-Memory figures are whole-VM samples from one million mixed iterations, not allocation counts or instantaneous peak measurements.
-
-## Verification
-
-The 3.2 release candidate was checked against the published 3.1.0-rc.1 baseline. See [current verification](VERIFICATION.md) for runtime, compatibility, performance and type-checker results. Historical results below belong to v3.0.0.
-
-The v3.0.0 candidate's separately recorded CLI verification reported:
-
-| Suite | Assertions | Failures |
-| --- | ---: | ---: |
-| Precision (144 categories) | 84,905,513 | 0 |
-| Regression | 6,009,423 | 0 |
-| Streaming, truncation, bit isolation and LB3 | 6,984,414 | 0 |
-| Decimal rounding and loss flags | 12,000 | 0 |
-| New APIs, rounding, purchasing and LB parity | 623,604 | 0 |
-| **Total** | **98,534,954** | **0** |
-
-The report also records a successful strict-analysis run, compatibility checks for prior API types, 282 callable entries across the module, fast and raw namespaces, and a separate 10,000-case Python Decimal comparison.
-
-Approximate tests used a relative tolerance of 2e-12 and huge-coordinate tests used a 1e-9 absolute log10 tolerance. These sampled results are not a proof of universal correctness or arbitrary precision. The QA report and harnesses were evaluated separately; they are not presented as repository CI results, and the published source should be retested on its exact revision.
-
-Historical v2.6.3 measurements are preserved in the [previous README](https://github.com/RobloxDev2027/NanoNum/blob/37042b36a4dbc43c3fda5d8c4c5029bee8fc425c/README.md).
-
-## Storage and migration
-
-### Binary format 6
+Use the separate exact API when decimal digits matter rather than combining it with ordinary approximate buffer arithmetic.
 
 ```luau
-local values = {NanoNum.new(1250), NanoNum.new("1e500")}
-local packed, totalBits = NanoNum.packMany(values)
-local ok, decoded = NanoNum.tryUnpackMany(packed, #values, totalBits)
+local a = N.fromStringExact("9007199254740991")
+local b = N.fromStringExact("2")
+local total = N.addExact(a, b)
 
-if ok and decoded then
-    print(NanoNum.toString(decoded[1]))
-end
+print(total.Digits)             -- 9007199254740993
+print(N.formatExact(total, 15)) -- 9.007199254740993e15
+
+local third = N.divExact(N.fromStringExact("1"), N.fromStringExact("3"), 12)
+print(N.formatExact(third, 11)) -- 3.33333333333e-1
+print(third.Approximate)        -- true
 ```
 
-- Preserve the record count and total bit count when storing packed data. With RC.4, an explicitly supplied bit count requires exactly the enclosing byte length and zero unused final bits. Use readBufferAt for a record within a larger bit stream, not unpackMany on a prefix of an overallocated buffer.
-- Validate untrusted records using `validateRecord` or checked unpacking.
-- Use an appropriate binary-safe transport encoding for persistence.
-- Format 6 remained compatible on tested v2.7.0 records; no new save header is required. RC.2 corrects a narrow layer-normalization boundary: previously clipped values cannot be recovered, and older writers may re-clip newly distinguished values. Upgrade writers together and retain backups.
-- The regular parser now rejects embedded NUL, input longer than 65,536 bytes, and expressions exceeding 64 nested parser calls. Convert valid oversized legacy text offline before rollout.
+Exact operations include addition, subtraction, multiplication, division, integer powers, comparison, summation and significant-digit rounding. Respect the configured exponent-alignment and precision limits; validate untrusted input.
+
+## EternityNum interoperability
+
+```luau
+local imported = N.fromEN({Sign = -1, Layer = 1, Exp = 999})
+
+local ok, encoded = N.tryToStringEN(imported)
+assert(ok and encoded == "-1;999")
+
+print(N.toString("1e999", "EN")) -- 1;999
+print(N.toString(-5, "EN"))      -- 0;-5
+```
+
+- `formatEN` and the `en` profile are display functions.
+- `toString(value, "EN")` emits compatible signed layer/exponent text for supported values. Use `tryToStringEN` when the value may be outside strict EN's range.
+- `toString(value, "EN+")` retains NanoNum's extended representation.
+- Strict EN conversion can round normalized floating coordinates. Compatibility was tested against one reference EternityNum reader; other forks may differ.
+
+## Saving and loading
+
+Format 6 stores compact numerical records. Keep the record count and exact bit length with a packed payload.
+
+```luau
+local values = {
+    N.new(1250),
+    N.new("1e500"),
+}
+
+local packed, bits = N.packMany(values)
+
+print(buffer.len(packed), bits) -- 6, 43
+
+local ok, restored = N.tryUnpackMany(packed, #values, bits)
+assert(ok and restored ~= nil)
+assert(N.eq(restored[1], values[1]))
+assert(N.eq(restored[2], values[2]))
+```
+
+For persistence:
+
+- Retain the binary-format version, count and total bit length.
+- Use a binary-safe transport compatible with your storage system; do not assume arbitrary buffer bytes are UTF-8 text.
+- Validate untrusted records with `validateRecord` or `tryUnpackMany`.
+- RC.4 rejects extra physical bytes and nonzero final padding for explicit packed lengths. Use `readBufferAt` for records embedded in a larger stream.
+- Existing valid format-6 records remain readable. Upgrade older writers together before relying on corrected RC.2 layer-boundary precision.
+
+The representative QA fixture remains **471 bits / 59 bytes**; actual sizes depend on the values being saved.
 
 ### Leaderboards
 
 ```luau
-local value = NanoNum.new("1e1000")
-local code = NanoNum.lbencode(value)
-local decoded = NanoNum.lbdecode(code)
+local balance = N.new("1e1000")
+local ok, score = N.tryLBEncode(balance)
+
+assert(ok and N.isLBCode(score))
+
+local decoded = N.lbdecode(score)
+print(N.formatAuto(decoded))
 ```
 
-LB3 encodes numerical values into quantized leaderboard codes. Use `lbencodeChecked`, `lbdecodeChecked`, `isLBCode` and `lbinfo` for diagnostics and validation. `lbdecodeV2` remains available for legacy LB2 codes.
+LB3 provides signed, safe-integer, quantized leaderboard scores. LB2 compatibility remains available through `lbencodeV2` and `lbdecodeV2`. Never use a quantized leaderboard score as the authoritative saved balance.
 
-Leaderboard encodings are not authoritative balances and may lose detail. The QA archive contains StudioPersistence323.server.luau for a separate Studio test place: local round-trip checks run by default; real test-store writes are disabled unless the developer explicitly enables them. Test ordering, quantization, and OrderedDataStore compatibility with representative data before deployment. Back up existing data and verify migrations outside production first.
+For real storage testing, use the [opt-in Studio persistence QA script](qa/StudioPersistence323.server.luau) in a separate test place. Its live write path is disabled by default.
+
+## Performance tips
+
+Compile frequently reused values once, reuse formatting profiles, and avoid repeated string parsing in hot loops.
+
+```luau
+local a = N.new(1250)
+local b = N.new(250)
+local total = N.fast.addBB(a, b)
+
+print(N.toString(total)) -- 1500
+```
+
+Typed fast functions distinguish buffers (B), native numbers (N) and strings (S). For advanced computation-heavy loops, the raw API keeps three opaque numerical components together:
+
+```luau
+local ak, aa, ab = N.raw.fromNumber(1250)
+local bk, ba, bb = N.raw.fromNumber(250)
+local rk, ra, rb = N.raw.add(ak, aa, ab, bk, ba, bb)
+
+print(N.toString(N.raw.encode(rk, ra, rb))) -- 1500
+```
+
+### Measured performance
+
+Final RC.4 native CLI benchmarks, compared with RC.3:
+
+| Workload | RC.3 | RC.4 |
+|---|---:|---:|
+| Mixed Unicode formatting | 627 ns | 622 ns |
+| Native sum | 213 ns | 214 ns |
+| Native product | 208 ns | 190 ns |
+| Native harmonic mean | 222 ns | 205 ns |
+| LB encode | 389 ns | 386 ns |
+| Pack 8 records | 4700 ns | 4607 ns |
+| Checked unpack 8 records | 4501 ns | 4879 ns |
+| Validate mixed record | 812 ns | 917 ns |
+
+RC.4 prioritizes data integrity; the additional structural checks have a measured validation cost. RC.3 improved all 58 measured formatting workloads over RC.2. See [RC.4 benchmark results](qa/results-323/bench.tsv) and [the complete formatting benchmark](qa/results-322/bench.tsv). Timings are paired Linux CLI samples, not Roblox Studio guarantees.
+
+## API at a glance
+
+| Area | Functions |
+|---|---|
+| Construction | new, compile, fromNumber, fromString, fromLog10, fromLayer |
+| Arithmetic | add, sub, mul, div, pow, mulAdd, reciprocal |
+| Comparisons | eq, neq, lt, lte, gt, gte, compare, approxEq |
+| Aggregates | sum, product, mean, geometricMean, harmonicMean |
+| Math | round, floor, ceil, mod, sqrt, root, log10, ln, exp, tetrate10, slog10 |
+| Economy | compound, geometricSeries, arithmeticSeries, bulkBuyGeometric, bulkBuyArithmetic |
+| Formatting | formatWith, createFormatter, formatProgress, formatChange, formatTime, formatBytes |
+| Storage | packMany, unpackMany, tryUnpackMany, readBufferAt, writeBufferAt, validateRecord |
+| Conversion | toString, toNumberSafe, toEN, fromEN, toENPlus, tryToStringEN |
+| Diagnostics | engineInfo, components, inspect, bitLength, byteLength, parseCacheInfo |
+
+See the [full API inventory](API.tsv), [exported signatures in the module](NanoNum.lua) and [architecture notes](Architecture.md) for more details.
+
+## RC.4 verification and release status
+
+| Check | Result |
+|---|---|
+| Counted runtime checks | 108,086,827 passed; 0 failed |
+| Precision categories | 144 / 144 passed |
+| Stock Luau 0.750 new strict solver | Passed; 0 diagnostics |
+| Stock Luau 0.750 old strict solver | Passed; 0 diagnostics |
+| Native and bytecode compilation | Passed |
+| Existing runtime API entries | 372 preserved |
+| Format-6 save fixture | 471 bits / 59 bytes |
+| Roblox Studio/live DataStore tests | Pending |
+
+RC.4 fixes the strict analyzer complexity blocker, hardens packed-record validation and preserves exact cancellation in promoted aggregates. Full results, limits and remaining release gates are documented in [VERIFICATION.md](VERIFICATION.md). Extract the [QA archive](qa/NanoNum-v3.2.0-rc.4-QA.zip) to reproduce the deterministic CLI tests.
 
 ## Contributing
 
-Please include reproducible inputs, exact source revision, expected behavior and actual results with bug reports. For optimization proposals, provide comparable benchmarks, correctness checks and memory measurements rather than timing alone.
+Report issues with the module version, minimal reproduction, expected output and actual output. Include comparative test results with performance changes.
 
-Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [source](NanoNum.lua).
+[Open an issue](https://github.com/RobloxDev2027/NanoNum/issues) · [Changelog](CHANGELOG.md)
 
-**License:** No LICENSE file has been verified in the repository; do not assume permission to redistribute or relicense the source.
-
----
-
-NanoNum v3.2.0-rc.4 · Roblox Luau · Performance, numerical range and compact storage.
+No license file is currently published in this repository.
