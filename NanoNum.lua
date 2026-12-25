@@ -1,7 +1,7 @@
 --!strict
 --!native
 --!optimize 2
--- NanoNum v3.0.1 - full-range EN+, checked bit streams, precision and performance.
+-- NanoNum v3.1.0-rc.1 - full-range EN+, checked bit streams, precision and performance.
 -- One standalone ModuleScript. Binary buffer format 6 remains compatible.
 
 export type EngineInfo = {
@@ -202,8 +202,11 @@ export type NanoNumAPI = {
 	beta: (a: MathValue, b: MathValue) -> buffer,
 	compile: (value: MathValue) -> buffer,
 	toEN: (value: MathValue) -> EN,
-	fromEN: (value: EN) -> buffer,
-	toString: (value: MathValue) -> string,
+	fromEN: (value: EN | NamedEN) -> buffer,
+	toString: (value: MathValue, mode: StringMode?) -> string,
+	tryToStringEN: (value: MathValue) -> (boolean, string?),
+	formatAuto: (value: MathValue, decimalPlaces: number?) -> string,
+	formatEN: (value: MathValue, decimalPlaces: number?) -> string,
 	toStringEN: (value: MathValue) -> string,
 	canonicalize: (value: MathValue) -> buffer,
 	isCanonical: (value: MathValue) -> boolean,
@@ -259,7 +262,9 @@ local NanoNum: {[string]: any} = {}
 
 export type EN = {number}
 export type ENPlus = EN
-export type MathValue = number | string | buffer | EN
+export type NamedEN = {Sign: number, Layer: number, Exp: number}
+export type StringMode = "NanoNum" | "EN" | "EN+"
+export type MathValue = number | string | buffer | EN | NamedEN
 export type ExactRounding = "halfAway" | "halfEven" | "towardZero"
 export type MathBinaryOperation = "add" | "sub" | "mul" | "div" | "pow"
 export type MathCompareOperation = "compare" | "eq" | "lt" | "lte" | "gt" | "gte"
@@ -300,7 +305,7 @@ export type BoundBinaryFunction = (MathValue, MathValue) -> BoundBinaryResult
 export type BoundUnaryFunction = (MathValue) -> BoundBinaryResult
 NanoNum.RAW_VERSION = 1
 NanoNum.TYPECHECK_VERSION = 4
-NanoNum.VERSION = "3.0.1"
+NanoNum.VERSION = "3.1.0-rc.1"
 NanoNum.REGISTER_SCOPE_VERSION = 6
 NanoNum.MAX_LAYER = 1e308
 NanoNum.MAX_LAYER_LOG10 = 1e308
@@ -309,8 +314,8 @@ NanoNum.MAX_HYPER_LAYER_LOG10 = NanoNum.MAX_LAYER_LOG10_LOG10
 NanoNum.NORMAL_SIGNIFICAND_BITS = 16
 NanoNum.SCALAR_SIGNIFICAND_BITS = 14
 NanoNum.PARSER_VERSION = 15
-NanoNum.NOTATION_VERSION = 25
-NanoNum.PERF_VERSION = 25
+NanoNum.NOTATION_VERSION = 26
+NanoNum.PERF_VERSION = 26
 NanoNum.PATH_VERSION = 6
 NanoNum.DEFAULT_PATH = 0
 NanoNum.MATH_SCOPE_VERSION = 10
@@ -320,10 +325,10 @@ NanoNum.CALL_VERSION = 12
 NanoNum.DIRECT_CALL_VERSION = 12
 NanoNum.BIND_VERSION = 7
 NanoNum.COMPILE_VERSION = 8
-NanoNum.MATH_PERF_VERSION = 19
+NanoNum.MATH_PERF_VERSION = 20
 NanoNum.MATH_PATH_VERSION = 10
 NanoNum.MATH_DEFAULT_PATH = 0
-NanoNum.MATH_CORRECTNESS_VERSION = 45
+NanoNum.MATH_CORRECTNESS_VERSION = 46
 NanoNum.TETRATION_VERSION = 10
 NanoNum.SLOG_VERSION = 6
 NanoNum.GAMMA_VERSION = 7
@@ -334,7 +339,7 @@ NanoNum.CANONICAL_VERSION = 5
 NanoNum.RANGE_PROMOTION_VERSION = 2
 NanoNum.POWER_VERSION = 4
 NanoNum.CANONICAL_API_VERSION = 2
-NanoNum.EN_VERSION = 4
+NanoNum.EN_VERSION = 5
 NanoNum.SCIENTIFIC_API_VERSION = 6
 NanoNum.FAST_UNARY_VERSION = 4
 NanoNum.COMPACT_KERNEL_VERSION = 10
@@ -1833,10 +1838,10 @@ local function recordEndChecked(data: buffer, bitOffset: number, limit: number?)
 	if band(raw, 63) == 31 then
 		local fieldStart = bitOffset + 8
 		if fieldStart + 1 > endLimit then return nil end
-		local topStart
+		local topStart: number?
 		if bufferReadBits(data, fieldStart, 1) == 0 then
 			topStart = fieldStart + 6
-			if topStart > endLimit then return nil end
+			if (topStart :: number) > endLimit then return nil end
 		else
 			if fieldStart + 2 > endLimit then return nil end
 			topStart = scalarEndChecked(data, fieldStart + 2, endLimit)
@@ -1860,12 +1865,12 @@ local function decodeAt(data: buffer, bitOffset: number): (DecodedValue, number)
 	if band(raw, 1) == 0 then
 		local nextBit = bitOffset + 8
 		if nextBit > totalBits then error("NanoNum: truncated tiny") end
-		return {Kind = "Integer", Value = bufferReadBits(data, bitOffset + 1, 7), Negative = false}, nextBit
+		return {Kind = "Integer", Value = bufferReadBits(data, bitOffset + 1, 7), Negative = false} :: DecodedInteger, nextBit
 	end
 	if band(raw, 3) == 1 then
 		local nextBit = bitOffset + 8
 		if nextBit > totalBits then error("NanoNum: truncated negative small") end
-		return {Kind = "Integer", Value = -(bufferReadBits(data, bitOffset + 2, 6) + 1), Negative = true}, nextBit
+		return {Kind = "Integer", Value = -(bufferReadBits(data, bitOffset + 2, 6) + 1), Negative = true} :: DecodedInteger, nextBit
 	end
 	if band(raw, 7) == 3 then
 		local negative = bufferReadBits(data, bitOffset + 3, 1) == 1
@@ -1879,7 +1884,7 @@ local function decodeAt(data: buffer, bitOffset: number): (DecodedValue, number)
 		local nextBit = payloadOffset + n
 		if nextBit > totalBits then error("NanoNum: truncated integer") end
 		local magnitude = readUIntExactAtFast(data, payloadOffset, n)
-		return {Kind = "Integer", Value = negative and -magnitude or magnitude, Negative = negative}, nextBit
+		return {Kind = "Integer", Value = negative and -magnitude or magnitude, Negative = negative} :: DecodedInteger, nextBit
 	end
 	if bitOffset + 8 <= totalBits then
 		local first8: number = bufferReadBits(data, bitOffset, 8)
@@ -1898,7 +1903,7 @@ local function decodeAt(data: buffer, bitOffset: number): (DecodedValue, number)
 				LayerIsLog = false,
 				LayerIsHyper = true,
 				Top = top,
-			}, nextBit
+			} :: DecodedLayer, nextBit
 		end
 	end
 	if band(raw, 15) == 7 then error("NanoNum: legacy normal record is not supported") end
@@ -1910,10 +1915,10 @@ local function decodeAt(data: buffer, bitOffset: number): (DecodedValue, number)
 			if nextBit > totalBits then error("NanoNum: truncated exact log") end
 			local top = readExactLogMagnitudeAt(data, bitOffset)
 			if top ~= top or top < 0 or top == huge then error("NanoNum: invalid exact log") end
-			return {Kind = "Log", Negative = negative, Reciprocal = reciprocal, Layer = 1, Top = top}, nextBit
+			return {Kind = "Log", Negative = negative, Reciprocal = reciprocal, Layer = 1, Top = top} :: DecodedLog, nextBit
 		end
 		local top, nextBit = readScalarAtFast(data, bitOffset + 7)
-		return {Kind = "Log", Negative = negative, Reciprocal = reciprocal, Layer = 1, Top = top}, nextBit
+		return {Kind = "Log", Negative = negative, Reciprocal = reciprocal, Layer = 1, Top = top} :: DecodedLog, nextBit
 	end
 	if band(raw, 63) == 31 then
 		local negative = bufferReadBits(data, bitOffset + 6, 1) == 1
@@ -1930,23 +1935,23 @@ local function decodeAt(data: buffer, bitOffset: number): (DecodedValue, number)
 			LayerIsLog = layerIsLog,
 			LayerIsHyper = false,
 			Top = top,
-		}, nextBit
+		} :: DecodedLayer, nextBit
 	end
 	local special: number = bufferReadBits(data, bitOffset + 6, 2)
 	if special == SPECIAL_RESERVED then
 		local nextBit = bitOffset + EXACT_F64_BITS
 		if nextBit > totalBits then error("NanoNum: truncated exact finite") end
 		local value = readExactF64At(data, bitOffset)
-		if value ~= value then return {Kind = "NaN", Negative = false}, nextBit end
-		if value == huge then return {Kind = "Infinity", Negative = false}, nextBit end
-		if value == -huge then return {Kind = "Infinity", Negative = true}, nextBit end
-		return {Kind = "Exact", Value = value, Negative = value < 0}, nextBit
+		if value ~= value then return {Kind = "NaN", Negative = false} :: DecodedNaN, nextBit end
+		if value == huge then return {Kind = "Infinity", Negative = false} :: DecodedInfinity, nextBit end
+		if value == -huge then return {Kind = "Infinity", Negative = true} :: DecodedInfinity, nextBit end
+		return {Kind = "Exact", Value = value, Negative = value < 0} :: DecodedExact, nextBit
 	end
 	local nextBit = bitOffset + 8
-	if special == SPECIAL_POS_INF then return {Kind = "Infinity", Negative = false}, nextBit end
-	if special == SPECIAL_NEG_INF then return {Kind = "Infinity", Negative = true}, nextBit end
-	if special == SPECIAL_NAN then return {Kind = "NaN", Negative = false}, nextBit end
-	return {Kind = "Reserved", Negative = false}, nextBit
+	if special == SPECIAL_POS_INF then return {Kind = "Infinity", Negative = false} :: DecodedInfinity, nextBit end
+	if special == SPECIAL_NEG_INF then return {Kind = "Infinity", Negative = true} :: DecodedInfinity, nextBit end
+	if special == SPECIAL_NAN then return {Kind = "NaN", Negative = false} :: DecodedNaN, nextBit end
+	return {Kind = "Reserved", Negative = false} :: DecodedReserved, nextBit
 end
 NanoNum.decodeAt = decodeAt
 function NanoNum.tryDecodeAt(data: buffer, bitOffset: number?): (boolean, DecodedValue?, number?)
@@ -3615,6 +3620,13 @@ function NanoNum.lerp(a: MathValue, b: MathValue, t: MathValue): buffer
 	if tk == 0 then return encodeReg(ak, aa, ab) end
 	if regCompare(tk, ta, tb, K_NUM, 1, 0) == 0 then return encodeReg(bk, ba, bb) end
 	if regCompare(ak, aa, ab, bk, ba, bb) == 0 then return encodeReg(ak, aa, ab) end
+	if tk > 0 and regCompare(tk, ta, tb, K_NUM, 1, 0) < 0 then
+		local uk,ua,ub = regSub(K_NUM,1,0,tk,ta,tb)
+		local lk,la,lb = regMul(ak,aa,ab,uk,ua,ub)
+		local rk,ra,rb = regMul(bk,ba,bb,tk,ta,tb)
+		lk,la,lb = regAdd(lk,la,lb,rk,ra,rb)
+		return encodeReg(lk,la,lb)
+	end
 	local dk: number, da: number, db: number = regSub(bk, ba, bb, ak, aa, ab)
 	dk, da, db = regMul(dk, da, db, tk, ta, tb)
 	ak, aa, ab = regAdd(ak, aa, ab, dk, da, db)
@@ -3882,7 +3894,34 @@ function NanoNum.mean(values: MathValueArray): buffer
 	return NanoNum.div(NanoNum.sum(values), count)
 end
 function NanoNum.geometricMean(values: MathValueArray): buffer
-	if #values == 0 then return makeSpecial(SPECIAL_NAN) end
+	local count = #values
+	if count == 0 then return makeSpecial(SPECIAL_NAN) end
+	if count == 1 then
+		local k,a,b = decodeReg(values[1])
+		if k < 0 or abs(k) == K_NAN then return makeSpecial(SPECIAL_NAN) end
+		return encodeReg(k,a,b)
+	end
+	local total, correction = 0, 0
+	local direct = true
+	for i = 1,count do
+		local k,a,_b = decodeReg(values[i])
+		if k < 0 or abs(k) == K_NAN then return makeSpecial(SPECIAL_NAN) end
+		if k == 0 or abs(k) == K_INF then direct = false; break end
+		local x: number
+		if k == K_NUM then x = log10(a)
+		elseif k == K_LOG then x = a
+		else direct = false; break end
+		x /= count
+		local nextTotal = total + x
+		if abs(nextTotal) >= huge then direct = false; break end
+		if abs(total) >= abs(x) then correction += (total - nextTotal) + x
+		else correction += (x - nextTotal) + total end
+		total = nextTotal
+	end
+	if direct then
+		local corrected = total + correction
+		if corrected == corrected and abs(corrected) < huge then return NanoNum.fromLog10(corrected) end
+	end
 	local totalK: number = 0
 	local totalA: number = 0
 	local totalB: number = 0
@@ -4718,9 +4757,15 @@ function NanoNum.toEN(value: MathValue): EN
 	if kind == K_LAYER_LOG then return {sign, abs(a), top, 1} end
 	return {sign, abs(a), top, 2}
 end
-function NanoNum.fromEN(value: EN): buffer
+function NanoNum.fromEN(value: EN | NamedEN): buffer
 	if typeof(value) ~= "table" then return makeSpecial(SPECIAL_NAN) end
-	local s, l, e, mode, flag = rawget(value, 1), rawget(value, 2), rawget(value, 3), rawget(value, 4), rawget(value, 5)
+	local fields = value :: any
+	local s, l, e, mode, flag = rawget(fields, 1), rawget(fields, 2), rawget(fields, 3), rawget(fields, 4), rawget(fields, 5)
+	local namedSign, namedLayer, namedExp = rawget(fields, "Sign"), rawget(fields, "Layer"), rawget(fields, "Exp")
+	if namedSign ~= nil or namedLayer ~= nil or namedExp ~= nil then
+		if s ~= nil or l ~= nil or e ~= nil or mode ~= nil or flag ~= nil then return makeSpecial(SPECIAL_NAN) end
+		s, l, e = namedSign, namedLayer, namedExp
+	end
 	if typeof(s) ~= "number" or typeof(l) ~= "number" or typeof(e) ~= "number" then return makeSpecial(SPECIAL_NAN) end
 	if s ~= s or l ~= l or e ~= e then return makeSpecial(SPECIAL_NAN) end
 	if s ~= -1 and s ~= 0 and s ~= 1 then return makeSpecial(SPECIAL_NAN) end
@@ -4754,7 +4799,50 @@ NanoNum.EN_PLUS_VERSION = 1
 		if value == 0 then return "0" end
 		return format("%.17g", value)
 	end
-	function NanoNum.toString(value: MathValue): string
+	local function enCoordinates(value: MathValue): (number, number, number)
+		local k: number, a: number, b: number = decodeReg(value)
+		local kind = abs(k)
+		if kind == K_NAN or kind == K_INF then return k, -2, 0 end
+		if k == 0 then return 0, 0, 0 end
+		local sign = if k < 0 then -1 else 1
+		local layer, top = 0, a
+		if kind == K_LOG then layer = 1
+		elseif kind == K_LAYER then
+			layer, top = abs(a), if a < 0 then -b else b
+			if a < 0 and b == 0 then return 0, -1, 0 end
+		elseif kind ~= K_NUM then return 0, -1, 0 end
+		if layer == 0 and top < 1e-10 then layer, top = 1, log10(top) end
+		while abs(top) >= 1e10 do
+			if layer + 1 - layer ~= 1 then return 0, -1, 0 end
+			layer += 1
+			top = if top < 0 then -log10(-top) else log10(top)
+		end
+		while layer > 0 and abs(top) < 10 do
+			if layer - (layer - 1) ~= 1 then return 0, -1, 0 end
+			layer -= 1
+			if layer == 0 then top = 10 ^ top
+			else top = if top < 0 then -(10 ^ -top) else 10 ^ top end
+		end
+		return sign, layer, top
+	end
+	function NanoNum.tryToStringEN(value: MathValue): (boolean, string?)
+		local sign, layer, top = enCoordinates(value)
+		if layer == -1 then return false, nil end
+		if layer == -2 then
+			if abs(sign) == K_NAN then return true, "NaN" end
+			if sign == K_INF then return true, "Inf" end
+			return false, nil
+		end
+		if layer == 0 then return true, "0;" .. scalarText(if sign < 0 then -top else top) end
+		return true, scalarText(sign * layer) .. ";" .. scalarText(top)
+	end
+	function NanoNum.toString(value: MathValue, mode: StringMode?): string
+		if mode == "EN+" then return NanoNum.toStringEN(value) end
+		if mode == "EN" then
+			local ok, text = NanoNum.tryToStringEN(value)
+			if not ok or text == nil then error("Value cannot be represented in strict EternityNum format; use EN+", 2) end
+			return text
+		end
 		local k: number, a: number, b: number = decodeReg(value)
 		local kind: number = abs(k)
 		if kind == K_NAN then return "NaN" end
@@ -4792,6 +4880,25 @@ NanoNum.EN_PLUS_VERSION = 1
 		if kind == K_LAYER then return prefix .. scalarText(floor(abs(a) + 0.001)) .. ";" .. scalarText(top) end
 		if kind == K_LAYER_LOG then return prefix .. "ENL;" .. scalarText(abs(a)) .. ";" .. scalarText(top) end
 		return prefix .. "ENLL;" .. scalarText(abs(a)) .. ";" .. scalarText(top)
+	end
+	function NanoNum.formatEN(value: MathValue, decimalPlaces: number?): string
+		local sign, layer, top = enCoordinates(value)
+		if layer < 0 then return NanoNum.toString(value) end
+		if layer < 2 then
+			local compiled = NanoNum.compile(value)
+			local n = directFiniteNumber(compiled)
+			if n ~= nil and (n == 0 or (abs(n) >= 0.001 and abs(n) < 1000000)) then
+				return NanoNum.formatGrouped(compiled, decimalPlaces)
+			end
+			return NanoNum.formatScientific(compiled, decimalPlaces)
+		end
+		local precision = if decimalPlaces == nil or decimalPlaces ~= decimalPlaces then NanoNum.DEFAULT_PRECISION else clamp(floor(decimalPlaces), 0, NanoNum.MAX_PRECISION)
+		local text = format("%." .. toString(precision) .. "f", abs(top))
+		if precision > 0 then text = gsub(gsub(text, "0+$", ""), "%.$", "") end
+		if tonumber(text) == 1e10 then
+			if layer + 1 ~= layer then layer += 1; text = "10" end
+		end
+		return (if sign < 0 then "-" else "") .. (if top < 0 then "1/" else "") .. "E(" .. scalarText(layer) .. ")" .. text
 	end
 end)()
 function NanoNum.canonicalize(value: MathValue): buffer
@@ -5468,7 +5575,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				local body: string?
 				if precision <= 9 and magnitude == floor(magnitude) then
 					body = tostring(magnitude)
-					if magnitude >= 1000 then body = sub(body,1,-4)..","..sub(body,-3) end
+					if magnitude >= 1000 then body = sub(body :: string,1,-4)..","..sub(body :: string,-3) end
 				elseif precision >= 0 and precision <= 3 and precision == floor(precision) then
 					local scale = POW10_DECIMAL[precision+1]
 					local units = decimalUnits(magnitude,scale)
@@ -5479,13 +5586,13 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 						body=if whole>=1000 then sub(head,1,-4)..","..sub(head,-3)..suffix else head..suffix
 					elseif whole < 1000000 then
 						body = tostring(whole)
-						if whole >= 1000 then body = sub(body,1,-4)..","..sub(body,-3) end
+						if whole >= 1000 then body = sub(body :: string,1,-4)..","..sub(body :: string,-3) end
 						local fraction = units-whole*scale
 						if fraction ~= 0 then
 							local tail = tostring(scale+fraction)
 							local last = #tail
 							while byte(tail,last)==48 do last-=1 end
-							body ..= "."..sub(tail,2,last)
+							body = (body :: string) .. "."..sub(tail,2,last)
 						end
 					end
 				elseif magnitude < 1000 then body = shortNumber(roundedPositive(magnitude, precision), precision)
@@ -5562,17 +5669,17 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 			if kind == "standard" then text = formatLayer2AsE(b, precision, reciprocal) end
 			if text == nil then
 				text = formatLayerDisplay(layer, b, precision)
-				if reciprocal then text = "1/" .. text end
+				if reciprocal then text = "1/" .. (text :: string) end
 			end
 		elseif absoluteKind == K_HYPER_LAYER then
 			text = formatHyperLayerDisplay(layer, b, precision)
-			if reciprocal then text = "1/" .. text end
+			if reciprocal then text = "1/" .. (text :: string) end
 		elseif absoluteKind == K_LAYER_LOG then
 			text = formatLayerLogDisplay(layer, b, precision)
-			if reciprocal then text = "1/" .. text end
+			if reciprocal then text = "1/" .. (text :: string) end
 		else
 			text = formatLayerDisplay(layer, b, precision)
-			if reciprocal then text = "1/" .. text end
+			if reciprocal then text = "1/" .. (text :: string) end
 		end
 		return negative and "-" .. (text :: string) or (text :: string)
 	end
@@ -5580,11 +5687,40 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 		if value == nil or value~=value then return NanoNum.DEFAULT_PRECISION end
 		return clamp(floor(value), 0, NanoNum.MAX_PRECISION)
 	end
+	function NanoNum.formatAuto(value: MathValue, decimalPlaces: number?): string
+		local p = resolvePrecision(decimalPlaces)
+		local direct = directFiniteNumber(value)
+		if direct ~= nil and abs(direct) >= 1 and abs(direct) < 999999.5 then
+			if p==2 then
+				local units=decimalUnits(abs(direct),100)
+				local whole=floor(units/100)
+				local head=tostring(whole)
+				local text=if whole>=1000 then sub(head,1,-4)..","..sub(head,-3)..hundredths[units-whole*100+1] else head..hundredths[units-whole*100+1]
+				return if direct<0 then "-"..text else text
+			end
+			return NanoNum.formatGrouped(value,p)
+		end
+		local compiled: buffer = NanoNum.compile(value)
+		local k,a,_b = decodeRegBuffer(compiled)
+		local kind = abs(k)
+		if kind == K_LOG then
+			if abs(a)<1000 then return formatCore(compiled,p,"scientific") end
+			local exponent = floor(a)
+			local m = roundedPositive(10^(a-exponent),p)
+			if m>=10 then m/=10; exponent+=1 end
+			local descriptor = standardInnerScale(abs(exponent),p) or format("%."..toString(p+1).."g",abs(exponent))
+			return (if k<0 then "-" else "")..shortNumber(m,p).."e"..(if exponent<0 then "-" else "")..(gsub(descriptor,"[mb]$",string.upper))
+		end
+		if kind == K_LAYER or kind == K_LAYER_LOG or kind == K_HYPER_LAYER then return NanoNum.formatEN(compiled,p) end
+		local text = formatCore(compiled,p,"standard")
+		if kind==K_NUM and (text=="0" or text=="-0") then return formatCore(compiled,p,"scientific") end
+		return (gsub(text,"[mb]$",string.upper))
+	end
 	function NanoNum.formatGrouped(value: MathValue, decimalPlaces: number?): string
 		local p=resolvePrecision(decimalPlaces)
 		local candidate=directFiniteNumber(value)
 		if not candidate then
-			local compiled=NanoNum.compile(value)
+			local compiled: buffer=NanoNum.compile(value)
 			candidate=directFiniteNumber(compiled)
 			if not candidate then return formatCore(compiled,p,"scientific") end
 		end
@@ -5882,7 +6018,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				local days = toNumber(dayText)
 				if days == nil or days < 0 or days ~= floor(days) then return makeSpecial(SPECIAL_NAN) end
 				daySeconds = days * 86400
-				clean = clockText
+				clean = clockText :: string
 				hasDayPrefix = true
 			end
 			local fields = split(clean :: string, ":")
@@ -6059,17 +6195,19 @@ function NanoNum.packMany(values: {buffer}): (buffer, number)
 			padding += width
 		end
 		if i==1 then common=bits
-		elseif lengths then buffer.writeu8(lengths,i-1,bits)
+		elseif lengths then buffer.writeu8(lengths :: buffer,i-1,bits)
 		elseif bits~=common then
 			local spare=spareLengths
+			local allocated: buffer
 			if spare and bufferLen(spare)>=count then
 				spareLengths=nil
-				lengths=spare
+				allocated=spare
 			else
-				lengths=bufferCreate(count)
+				allocated=bufferCreate(count)
 			end
-			buffer.fill(lengths,0,common,i-1)
-			buffer.writeu8(lengths,i-1,bits)
+			buffer.fill(allocated,0,common,i-1)
+			buffer.writeu8(allocated,i-1,bits)
+			lengths=allocated
 		end
 		totalBits+=bits
 	end

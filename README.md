@@ -2,21 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.0.1-blue)
+![NanoNum version](https://img.shields.io/badge/version-3.1.0--rc.1-orange)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.0.1
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.1.0-rc.1
 
-> v3.0.1 is a verified patch candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and the [complete QA archive](qa/NanoNum-v3.0.1-QA.zip). The accompanying verification report establishes native Luau CLI results; Roblox Studio performance, live DataStore migration and production behavior still require validation.
+> v3.1.0-rc.1 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.1.0-rc.1-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
-- [What's new in v3.0.1](#whats-new-in-v301)
+- [What's new in v3.1.0-rc.1](#whats-new-in-v310-rc1)
 - [What's new in v3.0.0](#whats-new-in-v300)
 - [API guide](#api-guide)
 - [Precision and numerical range](#precision-and-numerical-range)
@@ -52,27 +52,13 @@ print(NanoNum.VERSION)
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
 
-## What's new in v3.0.1
+## What's new in v3.1.0-rc.1
 
-- Preserves promoted tiny remainders and computes known trivial division/remainder cases for huge operands without collapsing them through binary64.
-- Compensated harmonic means recover small reciprocal residuals, even when the result must promote beyond the native range.
-- One-term arithmetic series preserve the first value. Packed saves reject corrupted trailing data rather than silently truncating it.
-- All existing format-6 encodings and public APIs remain compatible. **99,294,954 counted checks passed** across the inherited and new stress suites.
-
-```luau
-local NanoNum = require(game.ReplicatedStorage.NanoNum)
-local tiny = NanoNum.fromString("1e-1000")
-assert(NanoNum.eq(NanoNum.fmod(tiny, 1), tiny))
-
-local quotient, remainder = NanoNum.divmod("1e1000", "1e2000")
-assert(NanoNum.eq(quotient, 0))
-assert(NanoNum.eq(remainder, "1e1000"))
-
-local h = NanoNum.harmonicMean({1, 1e308, -1})
-assert(NanoNum.isFinite(h))
-```
-
-Promoted approximate coordinates do not guarantee arbitrary exact remainders for unrepresentable division. Unsupported cases still return NaN. Use the exact decimal API when game economy accounting requires exact digits. Existing wire and leaderboard formats are unchanged.
+- Adaptive display with grouped numbers, compact exponents and normalized EN layer presentation.
+- Strict EternityNum strings, including signed zero-layer exponents and signed nonzero layers, plus named EN table imports.
+- Existing `toString(value)`, `toStringEN(value)`, EN+ and all legacy format styles remain available unchanged.
+- Compensated, overflow-resistant geometric means and stable weighted interpolation for promoted operands.
+- Binary format 6 and LB2/LB3 remain compatible; no save migration is required.
 
 ## What's new in v3.0.0
 
@@ -136,6 +122,29 @@ print(NanoNum.formatPercent(0.125, 2))
 Supported suffix-format names for `format(value, decimalPlaces?, suffixType?)`:
 
 `standard` · `extended` · `hybrid` · `alphabetic` · `metric` · `exponent` · `scientific` · `engineering` · `roman` · `romanextended`
+
+### Adaptive and EternityNum-compatible formatting
+
+```luau
+print(NanoNum.formatAuto(1234.56))                 -- 1,234.56
+print(NanoNum.formatAuto(1e6))                     -- 1M
+print(NanoNum.formatAuto("1e1000000"))              -- 1e1M
+print(NanoNum.formatAuto("1e-1000"))                -- 1e-1k
+print(NanoNum.formatEN("1e999"))                    -- 1e999
+print(NanoNum.formatEN("E(3)42"))                   -- E(3)42
+print(NanoNum.toString("1e999", "EN"))              -- 1;999
+print(NanoNum.toString(-5, "EN"))                   -- 0;-5
+
+local imported = NanoNum.fromEN({Sign = -1, Layer = 1, Exp = 999})
+local ok, serialized = NanoNum.tryToStringEN(imported)
+if ok then
+    print(serialized)                              -- -1;999
+end
+```
+
+`formatAuto` and `formatEN` are display functions, not save formats. Strict `toString(value, "EN")` emits the signed `layer;exponent` syntax supported by the tested EternityNum reader. It raises an error for unsupported coordinates or negative infinity; `tryToStringEN` returns false, nil instead. Conversion to EN's normalized floating coordinates may round, even when the magnitude and sign are preserved. `toString(value, "EN+")` is the existing NanoNum EN+ serialization and retains extension descriptors, reciprocal flags, and the wider range. Use format-6 buffers for persistent data.
+
+The original EternityNum writer in the tested implementation does not preserve every negative sign; NanoNum's strict writer deliberately emits signed fields that its reader accepts. Other EN forks may use different limits. Named `{Sign, Layer, Exp}` and positional `{sign, layer, exponent}` imports are supported; mixed layouts are rejected.
 
 Additional helpers include `formatGrouped`, `formatPercent`, `formatTime`, `formatClock`, `parseTime`, `formatRate`, `formatBytes`, `formatOrdinal` and `formatSigned`. Formatting is intended for display, not lossless storage.
 
@@ -257,7 +266,7 @@ Memory figures are whole-VM samples from one million mixed iterations, not alloc
 
 ## Verification
 
-The v3.0.1 patch was checked against the published 3.0.0 baseline. [Current verification](VERIFICATION.md) records the 99.29 million counted checks, focused regressions, checked packed payloads, sampled Decimal oracle and patch timings. The historical results below belong to v3.0.0.
+The 3.1 release candidate was checked against the published 3.0.1 baseline. See [current verification](VERIFICATION.md) for runtime, compatibility, performance and type-checker results. Historical results below belong to v3.0.0.
 
 The v3.0.0 candidate's separately recorded CLI verification reported:
 
@@ -318,4 +327,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.0.1 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.1.0-rc.1 · Roblox Luau · Performance, numerical range and compact storage.
