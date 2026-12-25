@@ -27,7 +27,7 @@ compile	retained
 components	retained
 compound	retained
 copySign	retained
-createFormatter	added
+createFormatter	retained
 cube	retained
 decodeAt	retained
 digitCount	retained
@@ -51,7 +51,7 @@ format	retained
 formatAlphabetic	retained
 formatAuto	retained
 formatBytes	retained
-formatChange	added
+formatChange	retained
 formatClock	retained
 formatEN	retained
 formatEngineering	retained
@@ -63,7 +63,7 @@ formatHybrid	retained
 formatMetric	retained
 formatOrdinal	retained
 formatPercent	retained
-formatProgress	added
+formatProgress	retained
 formatRate	retained
 formatRoman	retained
 formatRomanExtended	retained
@@ -71,7 +71,7 @@ formatScientific	retained
 formatSigned	retained
 formatStandard	retained
 formatTime	retained
-formatWith	added
+formatWith	retained
 frac	retained
 fromEN	retained
 fromENPlus	retained

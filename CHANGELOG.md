@@ -1,5 +1,13 @@
 # NanoNum changelog
 
+## 3.2.0-rc.2
+- Correct new formatter EN significant digits, precision, padding, localized tetration heights, single signed changes, and sign-aware width fallback.
+- Reject invalid false-valued configuration fields.
+- Preserve finite products through subnormal/overflow intermediates and cancel exact opposite finite harmonic-mean terms before reciprocal overflow.
+- Prevent clipping distinct layer coordinates during structural normalization near the 1e308 top boundary.
+- Retain all 372 prior runtime API entries and format-6 payload layout. Existing saves are readable; use RC.2 writers for newly distinguished layer values.
+- Stock new solver complexity budget and live Studio remain release gates.
+
 ## 3.2.0-rc.1
 - Add configurable formatWith and reusable createFormatter presets, significant digits, compact exponent, Unicode scientific and tetration styles.
 - Custom suffixes, locale/group separators, notation thresholds, character budgets, sign and zero-padding control.

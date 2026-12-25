@@ -2,20 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.1-orange)
+![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.2-orange)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.1
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.2
 
-> v3.2.0-rc.1 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.1-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
+> v3.2.0-rc.2 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.2-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [What's new in v3.2.0-rc.2](#whats-new-in-v320-rc2)
 - [What's new in v3.2.0-rc.1](#whats-new-in-v320-rc1)
 - [What's new in v3.1.0-rc.1](#whats-new-in-v310-rc1)
 - [What's new in v3.0.0](#whats-new-in-v300)
@@ -52,6 +53,17 @@ print(NanoNum.VERSION)
 ```
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.2.0-rc.2
+
+- Correct EN scalar and layered-top significant digits, padding and 0–12 decimal precision.
+- Localize approximate tetration heights, honor significant digits, and preserve a single sign in change labels.
+- Account for the forced positive change sign during character-budget fallback, instead of prematurely returning an ellipsis.
+- Reject invalid false-valued numeric and string options instead of silently applying defaults.
+- Preserve finite products through temporary subnormal or overflowing intermediates with a scaled binary mantissa and exponent.
+- Cancel exact opposite finite inputs before evaluating overflowing harmonic-mean reciprocals.
+- Keep distinct layered coordinates at the 308–308.2547 normalization boundary instead of clipping them to 308.
+- No new public API or binary record layout. Existing stored buffers remain readable; upgrade all writers before using newly distinguished boundary values.
 
 ## What's new in v3.2.0-rc.1
 
@@ -173,7 +185,7 @@ print(NanoNum.formatChange(100, 115))                       -- +15 (+15%)
 | `GroupSeparator`, `DecimalSeparator` | custom overrides; empty grouping separator disables groups |
 | `TrimZeros`, `ShowPlus` | default true and false respectively |
 
-Compact exponent descriptors and rounded values are display approximations, not serialization. Tetration notation emits an approximation marker for heights that do not exactly reconstruct the represented value; tiny reciprocals retain their direction. Character budgets count Unicode codepoints, not screen pixels, and constrain individual value labels (a complete progress/change string can be longer). Progress percentages are current divided by total, and change percentages use the absolute previous value; undefined ratios display `N/A`. For persistence use existing EN+ or format-6 binary APIs.
+Compact exponent descriptors and rounded values are display approximations, not serialization. Tetration notation emits an approximation marker for heights that do not exactly reconstruct the represented value; tiny reciprocals retain their direction. Character budgets count Unicode codepoints, not screen pixels, and constrain individual value labels (a complete progress/change string can be longer). Progress percentages are current divided by total, and change percentages use the absolute previous value; the forced change sign is included in the individual character budget; undefined ratios display `N/A`. For persistence use existing EN+ or format-6 binary APIs.
 
 ### Adaptive and EternityNum-compatible formatting
 
@@ -354,7 +366,7 @@ end
 - Preserve the record count and total bit count when storing packed data.
 - Validate untrusted records using `validateRecord` or checked unpacking.
 - Use an appropriate binary-safe transport encoding for persistence.
-- Format 6 remained compatible on tested v2.7.0 records; no new save header is required.
+- Format 6 remained compatible on tested v2.7.0 records; no new save header is required. RC.2 corrects a narrow layer-normalization boundary: previously clipped values cannot be recovered, and older writers may re-clip newly distinguished values. Upgrade writers together and retain backups.
 - The regular parser now rejects embedded NUL, input longer than 65,536 bytes, and expressions exceeding 64 nested parser calls. Convert valid oversized legacy text offline before rollout.
 
 ### Leaderboards
@@ -379,4 +391,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.2.0-rc.1 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.2.0-rc.2 · Roblox Luau · Performance, numerical range and compact storage.

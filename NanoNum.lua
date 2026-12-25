@@ -1,7 +1,7 @@
 --!strict
 --!native
 --!optimize 2
--- NanoNum v3.2.0-rc.1 - full-range EN+, checked bit streams, precision and performance.
+-- NanoNum v3.2.0-rc.2 - full-range EN+, checked bit streams, precision and performance.
 -- One standalone ModuleScript. Binary buffer format 6 remains compatible.
 
 export type EngineInfo = {
@@ -322,7 +322,7 @@ export type BoundBinaryFunction = (MathValue, MathValue) -> BoundBinaryResult
 export type BoundUnaryFunction = (MathValue) -> BoundBinaryResult
 NanoNum.RAW_VERSION = 1
 NanoNum.TYPECHECK_VERSION = 4
-NanoNum.VERSION = "3.2.0-rc.1"
+NanoNum.VERSION = "3.2.0-rc.2"
 NanoNum.REGISTER_SCOPE_VERSION = 6
 NanoNum.MAX_LAYER = 1e308
 NanoNum.MAX_LAYER_LOG10 = 1e308
@@ -331,7 +331,7 @@ NanoNum.MAX_HYPER_LAYER_LOG10 = NanoNum.MAX_LAYER_LOG10_LOG10
 NanoNum.NORMAL_SIGNIFICAND_BITS = 16
 NanoNum.SCALAR_SIGNIFICAND_BITS = 14
 NanoNum.PARSER_VERSION = 15
-NanoNum.NOTATION_VERSION = 27
+NanoNum.NOTATION_VERSION = 28
 NanoNum.PERF_VERSION = 26
 NanoNum.PATH_VERSION = 6
 NanoNum.DEFAULT_PATH = 0
@@ -345,7 +345,7 @@ NanoNum.COMPILE_VERSION = 8
 NanoNum.MATH_PERF_VERSION = 20
 NanoNum.MATH_PATH_VERSION = 10
 NanoNum.MATH_DEFAULT_PATH = 0
-NanoNum.MATH_CORRECTNESS_VERSION = 46
+NanoNum.MATH_CORRECTNESS_VERSION = 47
 NanoNum.TETRATION_VERSION = 10
 NanoNum.SLOG_VERSION = 6
 NanoNum.GAMMA_VERSION = 7
@@ -747,7 +747,13 @@ local function normalizeLayerInput(layer: number, top: number, layerIsLog: boole
 	if not layerIsLog then
 		if layer < 0 then layer = 0 end
 		layer = floor(layer + 0.001)
-		while layer >= 2 and top <= DIRECT_LOG_MAX and layer <= SAFE_INTEGER do
+		-- A structural top is capped at 1e308, not the binary64 maximum.
+		-- Keep the next layer when demotion would otherwise clamp the top.
+		if layer>=2 and layer<SAFE_INTEGER and top>1e308 then
+			layer+=1
+			top=log10(top)
+		end
+		while layer>=2 and layer<=SAFE_INTEGER and top<=(if layer==2 then DIRECT_LOG_MAX else 308) do
 			top = top < -324 and 0 or 10 ^ top
 			layer -= 1
 		end
@@ -3879,10 +3885,39 @@ function NanoNum.product(values: MathValueArray): buffer
 		local x: number? = directFiniteNumber(values[i])
 		if x == nil then direct = false; break end
 		local nextValue = total * x
-		if nextValue ~= nextValue or nextValue == huge or nextValue == -huge or (nextValue == 0 and total ~= 0 and x ~= 0) then direct = false; break end
+		if nextValue ~= nextValue or abs(nextValue) == huge or (abs(nextValue) < 2.2250738585072014e-308 and total ~= 0 and x ~= 0) then direct = false; break end
 		total = nextValue
 	end
 	if direct then return NanoNum.fromNumber(total) end
+	-- Accumulate a binary mantissa and exponent on finite overflow/underflow paths,
+	-- so a temporary subnormal never rounds away bits needed by later factors.
+	local mantissa, exponent = 1, 0
+	local finite = true
+	local zero = false
+	for i = 1, #values do
+		local x = directFiniteNumber(values[i])
+		if x == nil then
+			local k,a,_b = decodeReg(values[i])
+			if k==0 then x=0
+			elseif abs(k)==K_NUM then x=if k<0 then -a else a
+			else finite=false;break end
+		end
+		if x==0 then zero=true
+		else
+			local m,e = math.frexp(x :: number)
+			mantissa *= m
+			exponent += e
+			if abs(mantissa)<0.5 then mantissa*=2;exponent-=1 end
+		end
+	end
+	if finite then
+		if zero then return encodeNumber(0) end
+		if exponent>=-1073 and exponent<=1024 then
+			local result=math.ldexp(mantissa,exponent)
+			if result~=0 and abs(result)<huge then return encodeNumber(result) end
+		end
+		return NanoNum.fromLog10(log10(abs(mantissa))+exponent*LOG10_2,mantissa<0)
+	end
 	local rk, ra, rb = K_NUM, 1, 0
 	for i = 1, #values do
 		local vk: number, va: number, vb: number = decodeReg(values[i])
@@ -3987,6 +4022,53 @@ function NanoNum.harmonicMean(values: MathValueArray): buffer
 			return NanoNum.div(count, corrected)
 		end
 		direct = false
+	end
+	-- Opposite finite inputs have exactly opposite reciprocals. Cancel them
+	-- before evaluating reciprocals, which may exceed the native range.
+	local counts: {[number]:number} = {}
+	local finite = true
+	local zero = false
+	for i=1,count do
+		local x=directFiniteNumber(values[i])
+		if x==nil then
+			local k,a,_b=decodeReg(values[i])
+			if k==0 then x=0
+			elseif abs(k)==K_NUM then x=if k<0 then -a else a
+			else finite=false;break end
+		end
+		if x==0 then zero=true
+		else
+			local magnitude=abs(x :: number)
+			counts[magnitude]=(counts[magnitude] or 0)+(if (x :: number)<0 then -1 else 1)
+		end
+	end
+	if finite then
+		if zero then return encodeNumber(0) end
+		local scale=huge
+		for magnitude,n in counts do if n~=0 and magnitude<scale then scale=magnitude end end
+		if scale==huge then return makeSpecial(SPECIAL_NAN) end
+		local total,compensation=0,0
+		for magnitude,n in counts do
+			if n~=0 then
+				local term=(scale/magnitude)*n
+				local nextTotal=total+term
+				if abs(total)>=abs(term) then compensation+=(total-nextTotal)+term
+				else compensation+=(term-nextTotal)+total end
+				total=nextTotal
+			end
+		end
+		local corrected=total+compensation
+		if corrected~=0 then
+			local factor=count/corrected
+			local result=scale*factor
+			if abs(result)<huge and result~=0 then return encodeNumber(result) end
+			local numerator=scale*count
+			if numerator<huge then
+				result=numerator/corrected
+				if abs(result)<huge and result~=0 then return encodeNumber(result) end
+			end
+			return NanoNum.div(NanoNum.mul(scale,count),corrected)
+		end
 	end
 	local totalK, totalA, totalB = 0, 0, 0
 	local hasZero: boolean = false
@@ -4808,6 +4890,7 @@ function NanoNum.tryFromEN(value: any): (boolean, buffer?)
 	return true, out
 end
 NanoNum.EN_PLUS_VERSION = 1
+local enCoordinates: (MathValue) -> (number, number, number)
 (function()
 	local function scalarText(value: number): string
 		if value ~= value then return "NaN" end
@@ -4816,7 +4899,7 @@ NanoNum.EN_PLUS_VERSION = 1
 		if value == 0 then return "0" end
 		return format("%.17g", value)
 	end
-	local function enCoordinates(value: MathValue): (number, number, number)
+	enCoordinates = function(value: MathValue): (number, number, number)
 		local k: number, a: number, b: number = decodeReg(value)
 		local kind = abs(k)
 		if kind == K_NAN or kind == K_INF then return k, -2, 0 end
@@ -7534,13 +7617,13 @@ end)();
 			assert(presetOptions[provided.Preset]~=nil,"Unknown format preset")
 			preset=presetOptions[provided.Preset]
 		end
-		local style: string=(provided.Style or preset.Style or "auto") :: string
+		local style: string=(if provided.Style~=nil then provided.Style else preset.Style or "auto") :: string
 		assert(style=="auto" or style=="grouped" or style=="en" or style=="unicode" or style=="tetration" or style=="compactExponent" or NanoNum.SUFFIX_TYPES[style],"Invalid format style")
-		local dp=integerOption(provided.Decimals or preset.Decimals,2,0,12,"Decimals")
-		local sig=integerOption(provided.SignificantDigits or (if provided.Decimals==nil then preset.SignificantDigits else nil),0,1,12,"SignificantDigits")
-		local suffixAt=integerOption(provided.SuffixAt or preset.SuffixAt,if style=="auto" then 6 else 3,0,308,"SuffixAt")
-		local sciAt=integerOption(provided.ScientificAt or preset.ScientificAt,if style=="auto" then 309 else 3000,1,1e308,"ScientificAt")
-		local maxChars=integerOption(provided.MaxChars or preset.MaxChars,0,1,4096,"MaxChars")
+		local dp=integerOption(if provided.Decimals~=nil then provided.Decimals else preset.Decimals,2,0,12,"Decimals")
+		local sig=integerOption(if provided.SignificantDigits~=nil then provided.SignificantDigits elseif provided.Decimals==nil then preset.SignificantDigits else nil,0,1,12,"SignificantDigits")
+		local suffixAt=integerOption(if provided.SuffixAt~=nil then provided.SuffixAt else preset.SuffixAt,if style=="auto" then 6 else 3,0,308,"SuffixAt")
+		local sciAt=integerOption(if provided.ScientificAt~=nil then provided.ScientificAt else preset.ScientificAt,if style=="auto" then 309 else 3000,1,1e308,"ScientificAt")
+		local maxChars=integerOption(if provided.MaxChars~=nil then provided.MaxChars else preset.MaxChars,0,1,4096,"MaxChars")
 		local compact=provided.CompactExponent
 		if compact==nil then compact=preset.CompactExponent end
 		if compact==nil then compact=style=="auto" or style=="compactExponent" end
@@ -7551,14 +7634,14 @@ end)();
 		if showPlus==nil then showPlus=preset.ShowPlus end
 		assert(type(compact)=="boolean" and type(trim)=="boolean" and (showPlus==nil or type(showPlus)=="boolean"),"Invalid formatting flags")
 		local compactEnabled: boolean=compact==true
-		local locale=provided.Locale or preset.Locale or "en-US"
+		local locale=if provided.Locale~=nil then provided.Locale else preset.Locale or "en-US"
 		assert(locale=="en-US" or locale=="de-DE" or locale=="fr-FR","Unknown format locale")
-		local groupSep=provided.GroupSeparator or preset.GroupSeparator or (if locale=="de-DE" then "." elseif locale=="fr-FR" then " " else ",")
-		local decimalSep=provided.DecimalSeparator or preset.DecimalSeparator or (if locale=="en-US" then "." else ",")
+		local groupSep=if provided.GroupSeparator~=nil then provided.GroupSeparator else preset.GroupSeparator or (if locale=="de-DE" then "." elseif locale=="fr-FR" then " " else ",")
+		local decimalSep=if provided.DecimalSeparator~=nil then provided.DecimalSeparator else preset.DecimalSeparator or (if locale=="en-US" then "." else ",")
 		assert(type(groupSep)=="string" and #groupSep<=8 and utf8.len(groupSep)~=nil,"Invalid GroupSeparator")
 		assert(type(decimalSep)=="string" and #decimalSep>0 and #decimalSep<=8 and utf8.len(decimalSep)~=nil and decimalSep~=groupSep,"Invalid DecimalSeparator")
 		local custom: {[number]:string}={}
-		local source=provided.CustomSuffixes or preset.CustomSuffixes
+		local source=if provided.CustomSuffixes~=nil then provided.CustomSuffixes else preset.CustomSuffixes
 		if source~=nil then
 			assert(type(source)=="table","Invalid CustomSuffixes")
 			for i,value in source do
@@ -7607,36 +7690,68 @@ end)();
 			end
 			return text.."e"..exponential
 		end
-		local function tower(value: MathValue,sign: string,p: number): string
+		local function enDisplay(value: MathValue,k: number,a: number,p: number,s: number,sign: string,short: boolean): string
+		local _sign,layer,top=enCoordinates(value)
+		if layer<0 then return (if k>0 and sign=="+" then "+" else "")..localized(NanoNum.toString(value),groupSep,decimalSep) end
+		if layer<2 then
+			if abs(k)==K_NUM and a>=0.001 and a<1000000 then
+				local q=significantPlaces(a,s,p)
+				local x=rounded(a,q)
+				if x~=0 and (s==0 or s-1-floor(log10(a))<=12) then return sign..fixed(x,q,true) end
+			end
+			local kind=abs(k)
+			local m,e=parts(if kind==K_NUM or kind==K_LOG then k elseif layer==0 then K_NUM else K_LOG,if kind==K_NUM or kind==K_LOG then a else top)
+			return sign..scientific(m,e,p,s,false,false,short)
+		end
+		local magnitude=abs(top)
+		local q=significantPlaces(magnitude,s,p)
+		magnitude=rounded(magnitude,q)
+		if magnitude>=1e10 and layer+1-layer==1 then
+			layer+=1
+			magnitude=10
+			q=significantPlaces(magnitude,s,p)
+		end
+		return sign..(if top<0 then "1/" else "").."E("..localized(format("%.17g",layer),groupSep,decimalSep)..")"..fixed(magnitude,q,false)
+	end
+	local render: (MathValue,number,number,string,boolean,boolean?,boolean?) -> string
+	local function tower(value: MathValue,sign: string,p: number,s: number,short: boolean): string
 			local magnitude: buffer=NanoNum.abs(value)
 			local reciprocal: boolean=NanoNum.lt(magnitude,1)
 			if reciprocal then magnitude=NanoNum.reciprocal(magnitude) end
 			local h: buffer=NanoNum.slog10(magnitude)
 			local n: number=NanoNum.toNumber(h)
-			if NanoNum.isNaN(h) or NanoNum.isInfinite(h) then return (if NanoNum.gt(value,0) and showPlus then "+" else "")..(NanoNum.formatEN(value,p) :: string) end
+			if NanoNum.isNaN(h) or NanoNum.isInfinite(h) then return (if sign=="+" then "+" else "")..localized(NanoNum.formatEN(value,p),groupSep,decimalSep) end
 			local exact=n<1e15 and n==floor(n) and NanoNum.eq(NanoNum.tetrate10(h),magnitude)
-			local height=if exact then format("%.0f",n) else NanoNum.formatAuto(h,p)
+			local height: string
+		if exact then height=format("%.0f",n)
+		elseif s==0 and p<=8 and trim and groupSep=="," and decimalSep=="." and n>=1 and n<999.5 and suffixAt>=3 and sciAt>=3 then
+			height=NanoNum.formatAuto(n,p)
+		elseif n>0 and n<1000 and (n<1 or (suffixAt>=3 and sciAt>=3)) and (s==0 or s-1-floor(log10(n))<=12) then
+			local q=significantPlaces(n,s,p)
+			local x=rounded(n,q)
+			if x>0 and x<1000 then height=fixed(x,q,true)
+			else height=render(h,p,s,if n<1 then "grouped" else "auto",short,true) end
+		else height=render(h,p,s,if n<1 then "grouped" else "auto",short,true) end
 			local text="10 ↑↑ "..height
 			if reciprocal then text="1/("..text..")" end
 			return (if exact then "" else "≈")..sign..text
 		end
-		local function render(value: MathValue,p: number,s: number,chosen: string,short: boolean): string
+		render=function(value: MathValue,p: number,s: number,chosen: string,short: boolean,suppressPlus: boolean?,forcePlus: boolean?): string
 			local k,a,_b=decodeReg(value)
 			local kind=abs(k)
-			if k==0 then return fixed(0,p,false) end
+			if k==0 then return fixed(0,if s>0 then s-1 else p,false) end
 			if kind==K_NAN then return "NaN" end
-			local sign=if k<0 then "-" elseif showPlus then "+" else ""
+			local sign=if k<0 then "-" elseif (showPlus or forcePlus) and not suppressPlus then "+" else ""
 			if kind==K_INF then return sign.."Inf" end
-			if chosen=="tetration" then return tower(value,sign,p) end
+			if chosen=="tetration" then return tower(value,sign,p,s,short) end
 			if chosen=="en" or (kind~=K_NUM and kind~=K_LOG) then
-				local out: string=NanoNum.formatEN(value,if s>0 then s-1 else p)
-				return (if k>0 and showPlus then "+" else "")..localized(out,groupSep,decimalSep)
+				return enDisplay(value,k,a,p,s,sign,short)
 			end
 			local m,e=parts(k,a)
 			local auto: boolean=chosen=="auto"
 			if chosen=="roman" or chosen=="romanextended" then
 				local out: string=NanoNum.format(NanoNum.compile(value),p,chosen)
-				return (if k>0 and showPlus then "+" else "")..localized(out,groupSep,decimalSep)
+				return (if k>0 and sign=="+" then "+" else "")..localized(out,groupSep,decimalSep)
 			end
 			if chosen=="unicode" or chosen=="scientific" or chosen=="compactExponent" or chosen=="engineering" or chosen=="exponent" then
 				local out=scientific(m,e,p,s,chosen=="engineering",chosen=="unicode",short)
@@ -7675,30 +7790,29 @@ end)();
 			return length~=nil and length<=maxChars
 		end
 		local fastGame=style=="auto" and dp==2 and sig==0 and suffixAt==6 and sciAt>=6 and groupSep=="," and decimalSep=="." and trim==true and not showPlus and maxChars==0
-		local function renderValue(value: MathValue): string
+		local function renderValue(value: MathValue,forcePlus: boolean?): string
 			if fastGame then
 				local n=directFiniteNumber(value)
-				if n~=nil and abs(n)>=1 and abs(n)<999999.5 then return NanoNum.formatAuto(n,2) :: string end
+				if n~=nil and abs(n)>=1 and abs(n)<999999.5 then
+				local text: string=NanoNum.formatAuto(n,2)
+				if forcePlus and n>0 then return "+"..text end
+				return text
 			end
-			local text=render(value,dp,sig,style,compactEnabled)
+			end
+			local text=render(value,dp,sig,style,compactEnabled,nil,forcePlus)
 			if fits(text) then return text end
 			for i=(if sig>0 then sig-1 else dp),0,-1 do
-				text=render(value,min(dp,i),if sig>0 then min(sig,i+1) else 0,style,compactEnabled)
+				text=render(value,min(dp,i),if sig>0 then min(sig,i+1) else 0,style,compactEnabled,nil,forcePlus)
 				if fits(text) then return text end
 			end
 			for i=(if sig>0 then sig-1 else dp),0,-1 do
-				text=render(value,min(dp,i),if sig>0 then min(sig,i+1) else 0,"scientific",true)
+				text=render(value,min(dp,i),if sig>0 then min(sig,i+1) else 0,"scientific",true,nil,forcePlus)
 				if fits(text) then return text end
 			end
 			return "…"
 		end
 		local function signed(value: MathValue): string
-			local text=renderValue(value)
-			if NanoNum.gt(value,0) and sub(text,1,1)~="+" and text~="…" then
-				local signedText="+"..text
-				return if fits(signedText) then signedText else "…"
-			end
-			return text
+			return renderValue(value,true)
 		end
 		local function percent(numerator: MathValue,denominator: MathValue,delta: boolean): string
 			if NanoNum.isZero(denominator) then return "N/A" end
@@ -7715,7 +7829,7 @@ end)();
 			local delta: buffer=NanoNum.sub(current,previous)
 			return signed(delta).." ("..percent(delta,NanoNum.abs(previous),true)..")"
 		end
-		return {format=renderValue,progress=progress,change=change}
+		return {format=function(value: MathValue): string return renderValue(value) end,progress=progress,change=change}
 	end
 	local defaults: Formatter=createFormatter(nil)
 	local presetCache: {[string]:Formatter}={}
