@@ -43,3 +43,7 @@ The standard fromString entry point rejects embedded NUL, more than 65,536 bytes
 ## Reproduce
 
 Use a compatible Luau CLI with buffer.readbits, buffer.writebits and code generation, luau-analyze, luau-compile and Python 3 on PATH. Run sh verify.sh in a fresh copy. It writes results in that copy. Baseline.luau is the verified v2.7.0 source. Test data are deterministic. The generator and CLI scripts use local file paths and collectgarbage, so run them outside Studio. Studio.server.luau is a separate smoke test and was not run in Roblox. Time and garbage collection measurements depend on the host.
+
+## Configurable UI formatter (3.2)
+
+The standalone module retains its legacy formatting kernels; the additive profile closure snapshots validated options and copies custom suffix maps. Named presets are bounded; callers can retain a formatter to avoid per-call setup. Numeric styles normalize mantissa/exponent, round once at the selected scale, handle notation carry, and localize only rendered numeric punctuation. The common default game range delegates to the existing fast formatter. Unicode character limits choose reduced precision and compact scientific fallbacks rather than truncating number tokens. Tetration displays mark non-reconstructing heights as approximate. These APIs never modify buffers and are not persistence encodings.

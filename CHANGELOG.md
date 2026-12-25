@@ -1,5 +1,12 @@
 # NanoNum changelog
 
+## 3.2.0-rc.1
+- Add configurable formatWith and reusable createFormatter presets, significant digits, compact exponent, Unicode scientific and tetration styles.
+- Custom suffixes, locale/group separators, notation thresholds, character budgets, sign and zero-padding control.
+- Add formatProgress and formatChange, with undefined percentages shown as N/A.
+- Preserve legacy formatting output, EN/EN+ serialization, format-6 records and LB2/LB3.
+- Candidate retains the stock new solver complexity-budget and live Studio release gates.
+
 ## 3.1.0-rc.1
 - Add formatAuto, formatEN, strict EN output, tryToStringEN and named EN table input.
 - Fix promoted interpolation cancellation and geometric mean cancellation, intermediate overflow and singleton rounding.

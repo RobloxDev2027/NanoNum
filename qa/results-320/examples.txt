@@ -1,0 +1,10 @@
+significant	1.235M
+compact exponent	1.25e3.4K
+tetration	10 ↑↑ 1000
+custom suffix	1.5Million
+unicode	1.25 × 10⁹⁹⁹
+localized	1.234,56
+bounded	1.2346e4
+progress	12.5M / 100M (12.5%)
+change	+15 (+15%)
+presets	1.235Million	12.5Million / 100Million (12.5%)	+15 (+15%)

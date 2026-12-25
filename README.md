@@ -2,20 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.1.0--rc.1-orange)
+![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.1-orange)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.1.0-rc.1
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.1
 
-> v3.1.0-rc.1 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.1.0-rc.1-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
+> v3.2.0-rc.1 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.1-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [What's new in v3.2.0-rc.1](#whats-new-in-v320-rc1)
 - [What's new in v3.1.0-rc.1](#whats-new-in-v310-rc1)
 - [What's new in v3.0.0](#whats-new-in-v300)
 - [API guide](#api-guide)
@@ -51,6 +52,14 @@ print(NanoNum.VERSION)
 ```
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.2.0-rc.1
+
+- Configurable `formatWith` and reusable `createFormatter` profiles.
+- Significant digits, adjustable suffix/scientific thresholds, compact exponents, custom suffixes, Unicode scientific and tetration displays.
+- Localized decimal/grouping separators, sign and zero-padding options, and Unicode character budgets.
+- Progress and change labels with signed percentages and explicit undefined-ratio handling.
+- Pure display extension: existing format styles, EN/EN+ string serialization, format 6 and leaderboard encodings remain unchanged.
 
 ## What's new in v3.1.0-rc.1
 
@@ -122,6 +131,49 @@ print(NanoNum.formatPercent(0.125, 2))
 Supported suffix-format names for `format(value, decimalPlaces?, suffixType?)`:
 
 `standard` · `extended` · `hybrid` · `alphabetic` · `metric` · `exponent` · `scientific` · `engineering` · `roman` · `romanextended`
+
+### Configurable formatting profiles (3.2)
+
+```luau
+local cash = NanoNum.createFormatter({
+    SignificantDigits = 4,
+    CustomSuffixes = {[2] = "Million"},
+    Locale = "en-US",
+    MaxChars = 16,
+})
+
+print(cash.format(1234567))         -- 1.235Million
+print(cash.progress(12.5e6, 100e6)) -- 12.5Million / 100Million (12.5%)
+print(cash.change(100, 115))        -- +15 (+15%)
+
+print(NanoNum.formatWith(1234567, {SignificantDigits = 4})) -- 1.235M
+print(NanoNum.formatWith("1.25e3400", "scientific"))         -- 1.25e3400
+print(NanoNum.formatWith("1.25e3400", {Style = "compactExponent"})) -- 1.25e3.4K
+print(NanoNum.formatWith(NanoNum.tetrate10(1000), "tetration"))     -- 10 ↑↑ 1000
+print(NanoNum.formatWith("1.25e999", "unicode"))             -- 1.25 × 10⁹⁹⁹
+print(NanoNum.formatWith(1234.56, {Locale = "de-DE"}))       -- 1.234,56
+print(NanoNum.formatProgress(12.5e6, 100e6))                -- 12.5M / 100M (12.5%)
+print(NanoNum.formatChange(100, 115))                       -- +15 (+15%)
+```
+
+`createFormatter(options?)` snapshots the supplied options and suffix table; reuse its dot-call methods `format(value)`, `progress(current,total)`, and `change(previous,current)` for frequently updated UI. `formatWith(value, options?)`, `formatProgress`, and `formatChange` are convenient top-level wrappers. Pass a preset name or an options table. Existing fast formatters are unchanged.
+
+| Option | Meaning / default |
+|---|---|
+| `Preset` | game, compact, precise, scientific, eternity, unicode, tetration, grouped |
+| `Style` | auto (default), grouped, standard, scientific, engineering, exponent, compactExponent, en, unicode, tetration, or existing suffix families |
+| `Decimals` | 0–12; default 2; auto may extend fractional precision for tiny nonzero values |
+| `SignificantDigits` | 1–12 significant digits; overrides decimal places for numeric/mantissa formatting |
+| `SuffixAt` | decimal exponent for suffix transition; default 6 in auto and 3 otherwise |
+| `ScientificAt` | decimal exponent to switch to scientific; default 309 in auto and 3000 otherwise |
+| `CompactExponent` | compress exponent descriptors (e.g. 3.4K); enabled by default for auto/compactExponent |
+| `CustomSuffixes` | keys are powers of 1000 (1 = thousands, 2 = millions, etc.); values are display-only strings |
+| `MaxChars` | 1–4096 Unicode codepoints; lowers precision and tries compact scientific before displaying an ellipsis |
+| `Locale` | en-US, de-DE, fr-FR; defaults to en-US |
+| `GroupSeparator`, `DecimalSeparator` | custom overrides; empty grouping separator disables groups |
+| `TrimZeros`, `ShowPlus` | default true and false respectively |
+
+Compact exponent descriptors and rounded values are display approximations, not serialization. Tetration notation emits an approximation marker for heights that do not exactly reconstruct the represented value; tiny reciprocals retain their direction. Character budgets count Unicode codepoints, not screen pixels, and constrain individual value labels (a complete progress/change string can be longer). Progress percentages are current divided by total, and change percentages use the absolute previous value; undefined ratios display `N/A`. For persistence use existing EN+ or format-6 binary APIs.
 
 ### Adaptive and EternityNum-compatible formatting
 
@@ -266,7 +318,7 @@ Memory figures are whole-VM samples from one million mixed iterations, not alloc
 
 ## Verification
 
-The 3.1 release candidate was checked against the published 3.0.1 baseline. See [current verification](VERIFICATION.md) for runtime, compatibility, performance and type-checker results. Historical results below belong to v3.0.0.
+The 3.2 release candidate was checked against the published 3.1.0-rc.1 baseline. See [current verification](VERIFICATION.md) for runtime, compatibility, performance and type-checker results. Historical results below belong to v3.0.0.
 
 The v3.0.0 candidate's separately recorded CLI verification reported:
 
@@ -327,4 +379,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.1.0-rc.1 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.2.0-rc.1 · Roblox Luau · Performance, numerical range and compact storage.
