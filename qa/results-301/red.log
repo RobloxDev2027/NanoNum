@@ -1,0 +1,10 @@
+./PatchChecks.luau:67: assertion failed!
+stacktrace:
+[C] function assert
+./PatchChecks.luau:67
+FAIL	Promoted tiny remainders preserve sign and magnitude	./PatchChecks.luau:11: assertion failed!
+FAIL	Promoted large divisors and equal magnitudes have trivial exact quotients	./PatchChecks.luau:23: assertion failed!
+FAIL	Harmonic cancellation keeps the small reciprocal and promotes the result	./PatchChecks.luau:41: assertion failed!
+FAIL	Single-term arithmetic series has no contribution from its step	./PatchChecks.luau:48: assertion failed!
+FAIL	Packing rejects nonzero trailing data instead of silently truncating	./PatchChecks.luau:55: Corrupt trailing byte was discarded
+PATCH	0	5

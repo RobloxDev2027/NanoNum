@@ -1,0 +1,6 @@
+PASS	Promoted tiny remainders preserve sign and magnitude
+PASS	Promoted large divisors and equal magnitudes have trivial exact quotients
+PASS	Harmonic cancellation keeps the small reciprocal and promotes the result
+PASS	Single-term arithmetic series has no contribution from its step
+PASS	Packing rejects nonzero trailing data instead of silently truncating
+PATCH	5	0

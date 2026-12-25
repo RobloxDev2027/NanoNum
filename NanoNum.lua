@@ -1,7 +1,7 @@
 --!strict
 --!native
 --!optimize 2
--- NanoNum v3.0.0 - full-range EN+, checked bit streams, precision and performance.
+-- NanoNum v3.0.1 - full-range EN+, checked bit streams, precision and performance.
 -- One standalone ModuleScript. Binary buffer format 6 remains compatible.
 
 export type EngineInfo = {
@@ -300,7 +300,7 @@ export type BoundBinaryFunction = (MathValue, MathValue) -> BoundBinaryResult
 export type BoundUnaryFunction = (MathValue) -> BoundBinaryResult
 NanoNum.RAW_VERSION = 1
 NanoNum.TYPECHECK_VERSION = 4
-NanoNum.VERSION = "3.0.0"
+NanoNum.VERSION = "3.0.1"
 NanoNum.REGISTER_SCOPE_VERSION = 6
 NanoNum.MAX_LAYER = 1e308
 NanoNum.MAX_LAYER_LOG10 = 1e308
@@ -323,7 +323,7 @@ NanoNum.COMPILE_VERSION = 8
 NanoNum.MATH_PERF_VERSION = 19
 NanoNum.MATH_PATH_VERSION = 10
 NanoNum.MATH_DEFAULT_PATH = 0
-NanoNum.MATH_CORRECTNESS_VERSION = 44
+NanoNum.MATH_CORRECTNESS_VERSION = 45
 NanoNum.TETRATION_VERSION = 10
 NanoNum.SLOG_VERSION = 6
 NanoNum.GAMMA_VERSION = 7
@@ -3289,6 +3289,16 @@ function NanoNum.mod(a: MathValue, b: MathValue): buffer
 	local ak: number, aa: number, ab: number = decodeReg(a)
 	local bk: number, ba: number, bb: number = decodeReg(b)
 	if abs(ak) == K_NAN or abs(bk) == K_NAN or bk == 0 or abs(ak) == K_INF or abs(bk) == K_INF then return makeSpecial(SPECIAL_NAN) end
+	if ak == 0 then return encodeNumber(0) end
+	if abs(ak) ~= K_NUM or abs(bk) ~= K_NUM then
+		local cmp = regAbsCompare(ak, aa, ab, bk, ba, bb)
+		if cmp == 0 then return encodeNumber(0) end
+		if cmp < 0 then
+			if (ak < 0) == (bk < 0) then return encodeReg(ak, aa, ab) end
+			local k, a0, b0 = regAdd(ak, aa, ab, bk, ba, bb)
+			return encodeReg(k, a0, b0)
+		end
+	end
 	local x: number = regToNumber(ak, aa, ab)
 	local y: number = regToNumber(bk, ba, bb)
 	if x == x and y == y and x ~= huge and x ~= -huge and y ~= huge and y ~= -huge and y ~= 0 then
@@ -3303,6 +3313,12 @@ function NanoNum.fmod(a: MathValue, b: MathValue): buffer
 	local bk: number, ba: number, bb: number = decodeReg(b)
 	if abs(ak) == K_NAN or abs(bk) == K_NAN or bk == 0 or abs(ak) == K_INF then return makeSpecial(SPECIAL_NAN) end
 	if abs(bk) == K_INF then return encodeReg(ak, aa, ab) end
+	if ak == 0 then return encodeNumber(0) end
+	if abs(ak) ~= K_NUM or abs(bk) ~= K_NUM then
+		local cmp = regAbsCompare(ak, aa, ab, bk, ba, bb)
+		if cmp == 0 then return encodeNumber(0) end
+		if cmp < 0 then return encodeReg(ak, aa, ab) end
+	end
 	local x: number = regToNumber(ak, aa, ab)
 	local y: number = regToNumber(bk, ba, bb)
 	if x == x and y == y and x ~= huge and x ~= -huge and y ~= huge and y ~= -huge and y ~= 0 then
@@ -3316,6 +3332,17 @@ function NanoNum.divmod(a: MathValue, b: MathValue): (buffer, buffer)
 	local bk: number, ba: number, bb: number = decodeReg(b)
 	if abs(ak) == K_NAN or abs(bk) == K_NAN or bk == 0 or abs(ak) == K_INF or abs(bk) == K_INF then
 		return makeSpecial(SPECIAL_NAN),makeSpecial(SPECIAL_NAN)
+	end
+	if ak == 0 then return encodeNumber(0), encodeNumber(0) end
+	if abs(ak) ~= K_NUM or abs(bk) ~= K_NUM then
+		local cmp = regAbsCompare(ak, aa, ab, bk, ba, bb)
+		local opposite = (ak < 0) ~= (bk < 0)
+		if cmp == 0 then return encodeNumber(if opposite then -1 else 1), encodeNumber(0) end
+		if cmp < 0 then
+			if not opposite then return encodeNumber(0), encodeReg(ak, aa, ab) end
+			local k, a0, b0 = regAdd(ak, aa, ab, bk, ba, bb)
+			return encodeNumber(-1), encodeReg(k, a0, b0)
+		end
 	end
 	local x: number = regToNumber(ak, aa, ab)
 	local y: number = regToNumber(bk, ba, bb)
@@ -3881,19 +3908,28 @@ end
 function NanoNum.harmonicMean(values: MathValueArray): buffer
 	local count = #values
 	if count == 0 then return makeSpecial(SPECIAL_NAN) end
-	local reciprocalSum: number = 0
+	if count == 1 then return NanoNum.compile(values[1]) end
+	local reciprocalSum, correction = 0, 0
 	local direct: boolean = true
 	for i = 1, count do
 		local x: number? = directFiniteNumber(values[i])
 		if x == nil then direct = false; break end
 		if x == 0 then direct = false; break end
-		reciprocalSum += 1 / x
-		if reciprocalSum ~= reciprocalSum or reciprocalSum == huge or reciprocalSum == -huge then direct = false; break end
+		local term = 1 / x
+		local nextTotal = reciprocalSum + term
+		if abs(nextTotal) >= huge or nextTotal ~= nextTotal then direct = false; break end
+		if abs(reciprocalSum) >= abs(term) then correction += (reciprocalSum - nextTotal) + term
+		else correction += (term - nextTotal) + reciprocalSum end
+		reciprocalSum = nextTotal
 	end
 	if direct then
-		if reciprocalSum == 0 then return makeSpecial(SPECIAL_NAN) end
-		local result = count / reciprocalSum
-		if result == result and result ~= huge and result ~= -huge and result ~= 0 then return NanoNum.fromNumber(result) end
+		local corrected = reciprocalSum + correction
+		if corrected == 0 then return makeSpecial(SPECIAL_NAN) end
+		if abs(corrected) < huge then
+			local result = count / corrected
+			if abs(result) < huge and result ~= 0 then return encodeNumber(result) end
+			return NanoNum.div(count, corrected)
+		end
 		direct = false
 	end
 	local totalK, totalA, totalB = 0, 0, 0
@@ -4141,6 +4177,7 @@ function NanoNum.arithmeticSeries(first: MathValue, difference: MathValue, count
 	local count: number? = exactInteger(countValue)
 	if count == nil or count < 0 then return makeSpecial(SPECIAL_NAN) end
 	if count == 0 then return NanoNum.fromNumber(0) end
+	if count == 1 then return NanoNum.compile(first) end
 	local a: number?, d: number? = directFiniteNumber(first), directFiniteNumber(difference)
 	if a ~= nil and d ~= nil then
 		local total = 2 * a + (count - 1) * d
@@ -6010,7 +6047,17 @@ function NanoNum.packMany(values: {buffer}): (buffer, number)
 	local lengths: buffer? = nil
 	local common = 0
 	for i=1,count do
-		local bits = NanoNum.bitLength(values[i])
+		local value = values[i]
+		local bytes = bufferLen(value)
+		local limit = bytes * 8
+		local bits = recordEndChecked(value, 0, limit)
+		if bits == nil or bytes > MAX_STANDALONE_BYTES then error("NanoNum: invalid packed record") end
+		local padding = bits
+		while padding < limit do
+			local width = min(32, limit - padding)
+			if bufferReadBits(value, padding, width) ~= 0 then error("NanoNum: nonzero record padding") end
+			padding += width
+		end
 		if i==1 then common=bits
 		elseif lengths then buffer.writeu8(lengths,i-1,bits)
 		elseif bits~=common then

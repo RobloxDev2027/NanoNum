@@ -2,20 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.0.0-blue)
+![NanoNum version](https://img.shields.io/badge/version-3.0.1-blue)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.0.0
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.0.1
 
-> v3.0.0 is available in the repository. The accompanying verification report establishes native Luau CLI results; Roblox Studio performance, live DataStore migration and production behavior still require validation.
+> v3.0.1 is a verified patch candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and the [complete QA archive](qa/NanoNum-v3.0.1-QA.zip). The accompanying verification report establishes native Luau CLI results; Roblox Studio performance, live DataStore migration and production behavior still require validation.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [What's new in v3.0.1](#whats-new-in-v301)
 - [What's new in v3.0.0](#whats-new-in-v300)
 - [API guide](#api-guide)
 - [Precision and numerical range](#precision-and-numerical-range)
@@ -50,6 +51,28 @@ print(NanoNum.VERSION)
 ```
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.0.1
+
+- Preserves promoted tiny remainders and computes known trivial division/remainder cases for huge operands without collapsing them through binary64.
+- Compensated harmonic means recover small reciprocal residuals, even when the result must promote beyond the native range.
+- One-term arithmetic series preserve the first value. Packed saves reject corrupted trailing data rather than silently truncating it.
+- All existing format-6 encodings and public APIs remain compatible. **99,294,954 counted checks passed** across the inherited and new stress suites.
+
+```luau
+local NanoNum = require(game.ReplicatedStorage.NanoNum)
+local tiny = NanoNum.fromString("1e-1000")
+assert(NanoNum.eq(NanoNum.fmod(tiny, 1), tiny))
+
+local quotient, remainder = NanoNum.divmod("1e1000", "1e2000")
+assert(NanoNum.eq(quotient, 0))
+assert(NanoNum.eq(remainder, "1e1000"))
+
+local h = NanoNum.harmonicMean({1, 1e308, -1})
+assert(NanoNum.isFinite(h))
+```
+
+Promoted approximate coordinates do not guarantee arbitrary exact remainders for unrepresentable division. Unsupported cases still return NaN. Use the exact decimal API when game economy accounting requires exact digits. Existing wire and leaderboard formats are unchanged.
 
 ## What's new in v3.0.0
 
@@ -234,6 +257,8 @@ Memory figures are whole-VM samples from one million mixed iterations, not alloc
 
 ## Verification
 
+The v3.0.1 patch was checked against the published 3.0.0 baseline. [Current verification](VERIFICATION.md) records the 99.29 million counted checks, focused regressions, checked packed payloads, sampled Decimal oracle and patch timings. The historical results below belong to v3.0.0.
+
 The v3.0.0 candidate's separately recorded CLI verification reported:
 
 | Suite | Assertions | Failures |
@@ -293,4 +318,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.0.0 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.0.1 · Roblox Luau · Performance, numerical range and compact storage.

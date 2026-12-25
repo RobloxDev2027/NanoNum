@@ -1,0 +1,164 @@
+PASS	Promoted tiny remainders preserve sign and magnitude
+PASS	Promoted large divisors and equal magnitudes have trivial exact quotients
+PASS	Harmonic cancellation keeps the small reciprocal and promotes the result
+PASS	Single-term arithmetic series has no contribution from its step
+PASS	Packing rejects nonzero trailing data instead of silently truncating
+PATCH	5	0
+PASS	623604	v3 checks
+PASS	6009423	checks	4.127s
+PASS	6984414	bit and leaderboard checks	4.004s
+PASS	12000	independent Decimal oracle checks
+GROUP | finite randomized and typed arithmetic | completed
+GROUP | random IEEE-754 and compact integer boundaries | completed
+GROUP | huge logarithmic arithmetic | completed
+GROUP | wide-range finite, overflow and underflow | completed
+GROUP | randomized exact integer arithmetic | completed
+GROUP | exact decimal independent oracle | completed
+GROUP | special values and domain edges | completed
+NanoNum 3.0.1 | 1000000 iterations per randomized loop | relative tolerance 2e-12 | huge absolute log10 1e-09
+CHECK                                  |       PASS |       FAIL | MAX ERROR          | ERROR METRIC
+17-digit text roundtrip                |     999523 |          0 | 0                  | relative
+400-digit exponent carry               |          1 |          0 | 0                  | -
+400-digit exponent multiplication      |          1 |          0 | 0                  | -
+EN roundtrip finite                    |    1000000 |          0 | 0                  | relative
+IEEE754 bit-pattern roundtrip          |     999523 |          0 | 0                  | relative
+NaN propagation add                    |          1 |          0 | 0                  | relative
+NaN roundtrip                          |          1 |          0 | 0                  | relative
+abs                                    |    1000000 |          0 | 0                  | relative
+add buffer                             |    1000000 |          0 | 0                  | relative
+add number                             |    1000000 |          0 | 0                  | relative
+arbitrary exponent add                 |         80 |          0 | 0                  | -
+arbitrary exponent compare             |         80 |          0 | 0                  | -
+arithmetic series                      |          1 |          0 | 0                  | relative
+beta positive                          |          1 |          0 | 2.0816682e-14      | relative
+binary64 extrema roundtrip             |          8 |          0 | 0                  | relative
+binary64 extrema text                  |          4 |          0 | 0                  | relative
+ceil                                   |    1000000 |          0 | 0                  | relative
+combination 52 choose 5                |          1 |          0 | 0                  | relative
+compare                                |    1000000 |          0 | 0                  | -
+compensated sum                        |          1 |          0 | 0                  | relative
+cube                                   |    1000000 |          0 | 0                  | relative
+div buffer                             |    1000000 |          0 | 0                  | relative
+div number                             |    1000000 |          0 | 0                  | relative
+divmod quotient                        |    1000000 |          0 | 0                  | relative
+divmod remainder                       |    1000000 |          0 | 0                  | relative
+eq                                     |    1000000 |          0 | 0                  | -
+exact add                              |        721 |          0 | 0                  | -
+exact comparison                       |        721 |          0 | 0                  | -
+exact div rounded + flag               |        721 |          0 | 0                  | -
+exact integer power                    |        721 |          0 | 0                  | -
+exact mul                              |        721 |          0 | 0                  | -
+exact overflow shift rejects           |          1 |          0 | 0                  | -
+exact parse A                          |        721 |          0 | 0                  | -
+exact parse B                          |        721 |          0 | 0                  | -
+exact small add                        |    1000000 |          0 | 0                  | -
+exact small compare                    |    1000000 |          0 | 0                  | -
+exact small mul                        |    1000000 |          0 | 0                  | -
+exact small parse                      |    1000000 |          0 | 0                  | -
+exact small square                     |    1000000 |          0 | 0                  | -
+exact small sub                        |    1000000 |          0 | 0                  | -
+exact sub                              |        721 |          0 | 0                  | -
+exact terminating division random      |    1000000 |          0 | 0                  | -
+exact zero divisor rejects             |          1 |          0 | 0                  | -
+exp                                    |    1000000 |          0 | 0                  | relative
+exp2                                   |    1000000 |          0 | 0                  | relative
+factorial 20                           |          1 |          0 | 0                  | relative
+fast.addNN                             |    1000000 |          0 | 0                  | relative
+fast.divBB                             |    1000000 |          0 | 0                  | relative
+fast.mulBB                             |    1000000 |          0 | 0                  | relative
+fast.subNN                             |    1000000 |          0 | 0                  | relative
+floor                                  |    1000000 |          0 | 0                  | relative
+fmod                                   |    1000000 |          0 | 0                  | relative
+formatExact rounding                   |          1 |          0 | 0                  | -
+fromNumber/toNumber                    |    1000000 |          0 | 0                  | relative
+fromString finite                      |    1000000 |          0 | 0                  | relative
+gamma integer                          |          1 |          0 | 0                  | relative
+gcd                                    |          1 |          0 | 0                  | relative
+geometric series                       |          1 |          0 | 0                  | relative
+gt                                     |    1000000 |          0 | 0                  | -
+gte                                    |    1000000 |          0 | 0                  | -
+huge EN roundtrip                      |    1000000 |          0 | 0                  | -
+huge add                               |    1000000 |          0 | 0                  | absolute log10
+huge cancellation                      |    1000000 |          0 | 0                  | -
+huge compare                           |    1000000 |          0 | 0                  | -
+huge div                               |    1000000 |          0 | 2.7755576e-17      | absolute log10
+huge fromLog10                         |    1000000 |          0 | 0                  | absolute log10
+huge logarithm                         |    1000000 |          0 | 0                  | relative
+huge mul                               |    1000000 |          0 | 0                  | absolute log10
+huge pow                               |    1000000 |          0 | 0                  | absolute log10
+huge reciprocal                        |    1000000 |          0 | 0                  | absolute log10
+huge sign                              |    1000000 |          0 | 0                  | -
+huge sqrt                              |    1000000 |          0 | 0                  | absolute log10
+huge sub                               |    1000000 |          0 | 0                  | absolute log10
+huge text roundtrip                    |    1000000 |          0 | 0                  | absolute log10
+hypot                                  |    1000000 |          0 | 3.144353e-16       | relative
+infinity cancellation                  |          1 |          0 | 0                  | relative
+infinity times zero                    |          1 |          0 | 0                  | relative
+integer boundary                       |        530 |          0 | 0                  | relative
+isValid                                |    1000000 |          0 | 0                  | -
+layer multiply reciprocal              |          3 |          0 | 0                  | -
+layer order                            |          1 |          0 | 0                  | -
+layer reciprocal inverse               |          3 |          0 | 0                  | -
+layer roundtrip EN                     |          3 |          0 | 0                  | -
+layer roundtrip text                   |          3 |          0 | 0                  | -
+lcm                                    |          1 |          0 | 0                  | relative
+lerp                                   |    1000000 |          0 | 0                  | relative
+ln                                     |    1000000 |          0 | 0                  | relative
+log10                                  |    1000000 |          0 | 0                  | relative
+log2                                   |    1000000 |          0 | 0                  | relative
+lossy leaderboard code validity        |          5 |          0 | 0                  | -
+lossy leaderboard stability            |          5 |          0 | 0                  | -
+lt                                     |    1000000 |          0 | 0                  | -
+lte                                    |    1000000 |          0 | 0                  | -
+max                                    |    1000000 |          0 | 0                  | relative
+min                                    |    1000000 |          0 | 0                  | relative
+mod                                    |    1000000 |          0 | 0                  | relative
+mul buffer                             |    1000000 |          0 | 0                  | relative
+mul number                             |    1000000 |          0 | 0                  | relative
+mulAdd                                 |    1000000 |          0 | 0                  | relative
+neg                                    |    1000000 |          0 | 0                  | relative
+negative exact power                   |          1 |          0 | 0                  | -
+negative infinity roundtrip            |          1 |          0 | 0                  | relative
+negative integer power                 |          1 |          0 | 0                  | relative
+negative log                           |          1 |          0 | 0                  | relative
+negative sqrt                          |          1 |          0 | 0                  | relative
+one divided by zero                    |          1 |          0 | 0                  | relative
+pack/unpack first                      |    1000000 |          0 | 0                  | relative
+pack/unpack second                     |    1000000 |          0 | 0                  | relative
+parse invalid exact rejects            |          1 |          0 | 0                  | -
+parseTime                              |          1 |          0 | 0                  | relative
+permutation                            |          1 |          0 | 0                  | relative
+positive infinity roundtrip            |          1 |          0 | 0                  | relative
+pow                                    |    1000000 |          0 | 0                  | relative
+pow10                                  |    1000000 |          0 | 0                  | relative
+raw.add                                |    1000000 |          0 | 0                  | relative
+raw.div                                |    1000000 |          0 | 0                  | relative
+raw.encode                             |    1000000 |          0 | 0                  | relative
+raw.mul                                |    1000000 |          0 | 0                  | relative
+raw.sub                                |    1000000 |          0 | 0                  | relative
+reciprocal                             |    1000000 |          0 | 0                  | relative
+repeating exact division               |          1 |          0 | 0                  | -
+round                                  |    1000000 |          0 | 0                  | relative
+safe integer roundtrip                 |    1000000 |          0 | 0                  | relative
+sign                                   |    1000000 |          0 | 0                  | -
+sqrt                                   |    1000000 |          0 | 0                  | relative
+square                                 |    1000000 |          0 | 0                  | relative
+sub buffer                             |    1000000 |          0 | 0                  | relative
+sub number                             |    1000000 |          0 | 0                  | relative
+terminating exact division             |          1 |          0 | 0                  | -
+tetrate 10                             |          1 |          0 | 0                  | relative
+trunc                                  |    1000000 |          0 | 0                  | relative
+wide add                               |    1000000 |          0 | 0                  | relative
+wide finite div                        |     774805 |          0 | 0                  | relative
+wide finite mul                        |     775225 |          0 | 0                  | relative
+wide promoted div                      |     225195 |          0 | 0                  | absolute log10
+wide promoted div finite               |     225195 |          0 | 0                  | -
+wide promoted div sign                 |     225195 |          0 | 0                  | -
+wide promoted mul                      |     224775 |          0 | 0                  | absolute log10
+wide promoted mul finite               |     224775 |          0 | 0                  | -
+wide promoted mul sign                 |     224775 |          0 | 0                  | -
+wide sub                               |    1000000 |          0 | 0                  | relative
+zero divided by zero                   |          1 |          0 | 0                  | relative
+zero log                               |          1 |          0 | 0                  | relative
+zero power zero                        |          1 |          0 | 0                  | relative
+DONE | checks 84905513 | passed 84905513 | failed 0 | clean categories 144/144 | pass 100.00000000% | clock 82.329s
