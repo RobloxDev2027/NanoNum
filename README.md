@@ -2,20 +2,21 @@
 
 **High-performance, buffer-based numerical engine for Roblox Luau.**
 
-![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.3-orange)
+![NanoNum version](https://img.shields.io/badge/version-3.2.0--rc.4-orange)
 ![Language](https://img.shields.io/badge/language-Luau-00A2FF)
 ![Binary format](https://img.shields.io/badge/binary%20format-6-brightgreen)
 
 NanoNum is a standalone numerical library designed for simulator economies, incremental games, large-number progression, compact serialization and precision-sensitive calculations. It combines native binary64 arithmetic, compact integer records, logarithmic and layered representations, and an opt-in exact decimal API.
 
-**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.3
+**Current source:** [NanoNum.lua](NanoNum.lua) · **Version:** 3.2.0-rc.4
 
-> v3.2.0-rc.3 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.3-QA.zip). The stock Luau 0.750 new solver reaches its complexity budget; the old strict solver and an expanded-budget diagnostic pass. Roblox Studio and production testing remain pending.
+> v3.2.0-rc.4 is a runtime-verified release candidate. See [verification](VERIFICATION.md), [changelog](CHANGELOG.md) and [QA archive](qa/NanoNum-v3.2.0-rc.4-QA.zip). Both unmodified Luau 0.750 strict analyzers (new and old solver) now pass. Roblox Studio and live DataStore/OrderedDataStore testing remain pending; an opt-in QA probe is included.
 
 ## Contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [What's new in v3.2.0-rc.4](#whats-new-in-v320-rc4)
 - [What's new in v3.2.0-rc.3](#whats-new-in-v320-rc3)
 - [What's new in v3.2.0-rc.2](#whats-new-in-v320-rc2)
 - [What's new in v3.2.0-rc.1](#whats-new-in-v320-rc1)
@@ -54,6 +55,15 @@ print(NanoNum.VERSION)
 ```
 
 Ordinary arithmetic accepts numbers, strings, NanoNum buffers and supported EN tables. Most numerical operations return buffers. Compile frequently reused operands once instead of repeatedly parsing strings.
+
+## What's new in v3.2.0-rc.4
+
+- Stock Luau new and old strict solvers pass without disabling strict checking or increasing the analyzer budget. Explicit local types reduce inference complexity.
+- Checked packed messages reject extra physical bytes and nonzero unused final bits when an explicit bit length is supplied; the legacy zero-padded empty representation remains accepted with omitted length.
+- Reject impossible structural layer coordinates, malformed layer-top ranges, and invalid packed arguments. A failed tryCompile returns false, nil.
+- Preserve smaller residual terms during exact opposite-sign cancellation in sums, means and harmonic means, and exact reciprocal cancellation in products and geometric means.
+- Deterministic fuzz checks cover malformed buffers, packed streams, EN tables/strings, leaderboard encodings and old format-6 data.
+- Retain the same public API, display profiles, format-6 wire layout and LB2/LB3 encoding. Real Studio DataStore testing remains opt-in in a separate QA place.
 
 ## What's new in v3.2.0-rc.3
 
@@ -397,7 +407,7 @@ if ok and decoded then
 end
 ```
 
-- Preserve the record count and total bit count when storing packed data.
+- Preserve the record count and total bit count when storing packed data. With RC.4, an explicitly supplied bit count requires exactly the enclosing byte length and zero unused final bits. Use readBufferAt for a record within a larger bit stream, not unpackMany on a prefix of an overallocated buffer.
 - Validate untrusted records using `validateRecord` or checked unpacking.
 - Use an appropriate binary-safe transport encoding for persistence.
 - Format 6 remained compatible on tested v2.7.0 records; no new save header is required. RC.2 corrects a narrow layer-normalization boundary: previously clipped values cannot be recovered, and older writers may re-clip newly distinguished values. Upgrade writers together and retain backups.
@@ -413,7 +423,7 @@ local decoded = NanoNum.lbdecode(code)
 
 LB3 encodes numerical values into quantized leaderboard codes. Use `lbencodeChecked`, `lbdecodeChecked`, `isLBCode` and `lbinfo` for diagnostics and validation. `lbdecodeV2` remains available for legacy LB2 codes.
 
-Leaderboard encodings are not authoritative balances and may lose detail. Test ordering, quantization, and OrderedDataStore compatibility with representative data before deployment. Back up existing data and verify migrations outside production first.
+Leaderboard encodings are not authoritative balances and may lose detail. The QA archive contains StudioPersistence323.server.luau for a separate Studio test place: local round-trip checks run by default; real test-store writes are disabled unless the developer explicitly enables them. Test ordering, quantization, and OrderedDataStore compatibility with representative data before deployment. Back up existing data and verify migrations outside production first.
 
 ## Contributing
 
@@ -425,4 +435,4 @@ Open an [issue](https://github.com/RobloxDev2027/NanoNum/issues) or review the [
 
 ---
 
-NanoNum v3.2.0-rc.3 · Roblox Luau · Performance, numerical range and compact storage.
+NanoNum v3.2.0-rc.4 · Roblox Luau · Performance, numerical range and compact storage.

@@ -1,5 +1,13 @@
 # NanoNum changelog
 
+## 3.2.0-rc.4
+- Restore stock new-solver compatibility through explicit local typing; keep strict/native/optimize directives.
+- Reject invalid explicit packed lengths, trailing bytes, dirty final padding and impossible structural layer coordinates.
+- Return false/nil consistently for failed checked compile; reject false or invalid packed length arguments.
+- Cancel exactly matching opposite-sign and reciprocal promoted terms before lossy summation/multiplication in aggregates.
+- Preserve existing format-6 records, LB2/LB3, and formatting/API compatibility.
+- Include separate Studio persistence QA script; live Roblox/DataStore testing still required.
+
 ## 3.2.0-rc.3
 - Optimize Unicode superscripts with bounded immutable digit-pair tables; reduce common decimal formatting and grouping work across all profile styles.
 - Direct dispatch for reusable unlimited profiles and skip duplicate width checks.
