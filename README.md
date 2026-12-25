@@ -138,8 +138,6 @@ Approximate tetration heights contain an approximation marker. Character limits 
 
 **Formatting is for display only.** Rounded labels, compact exponents and suffixes are not lossless save formats.
 
-Legacy formatters such as `formatStandard`, `formatScientific`, `formatEngineering`, `formatAuto` and `formatEN` remain available. Their precision arguments follow their existing behavior.
-
 ## Game economy examples
 
 ### Bulk purchasing
@@ -249,7 +247,7 @@ For persistence:
 - Use a binary-safe transport compatible with your storage system; do not assume arbitrary buffer bytes are UTF-8 text.
 - Validate untrusted records with `validateRecord` or `tryUnpackMany`.
 - RC.4 rejects extra physical bytes and nonzero final padding for explicit packed lengths. Use `readBufferAt` for records embedded in a larger stream.
-- Existing valid format-6 records remain readable. Upgrade older writers together before relying on corrected RC.2 layer-boundary precision.
+- Deploy RC.4 across all writing servers before relying on the corrected layer-boundary precision.
 
 The representative QA fixture remains **471 bits / 59 bytes**; actual sizes depend on the values being saved.
 
@@ -265,7 +263,7 @@ local decoded = N.lbdecode(score)
 print(N.formatAuto(decoded))
 ```
 
-LB3 provides signed, safe-integer, quantized leaderboard scores. LB2 compatibility remains available through `lbencodeV2` and `lbdecodeV2`. Never use a quantized leaderboard score as the authoritative saved balance.
+LB3 provides signed, safe-integer, quantized leaderboard scores. Never use a quantized leaderboard score as the authoritative saved balance.
 
 For real storage testing, use the [opt-in Studio persistence QA script](qa/StudioPersistence323.server.luau) in a separate test place. Its live write path is disabled by default.
 
@@ -293,20 +291,20 @@ print(N.toString(N.raw.encode(rk, ra, rb))) -- 1500
 
 ### Measured performance
 
-Final RC.4 native CLI benchmarks, compared with RC.3:
+Current RC.4 native CLI benchmarks:
 
-| Workload | RC.3 | RC.4 |
-|---|---:|---:|
-| Mixed Unicode formatting | 627 ns | 622 ns |
-| Native sum | 213 ns | 214 ns |
-| Native product | 208 ns | 190 ns |
-| Native harmonic mean | 222 ns | 205 ns |
-| LB encode | 389 ns | 386 ns |
-| Pack 8 records | 4700 ns | 4607 ns |
-| Checked unpack 8 records | 4501 ns | 4879 ns |
-| Validate mixed record | 812 ns | 917 ns |
+| Workload | Median time |
+|---|---:|
+| Mixed Unicode formatting | 622 ns |
+| Native sum | 214 ns |
+| Native product | 190 ns |
+| Native harmonic mean | 205 ns |
+| LB encode | 386 ns |
+| Pack 8 records | 4607 ns |
+| Checked unpack 8 records | 4879 ns |
+| Validate mixed record | 917 ns |
 
-RC.4 prioritizes data integrity; the additional structural checks have a measured validation cost. RC.3 improved all 58 measured formatting workloads over RC.2. See [RC.4 benchmark results](qa/results-323/bench.tsv) and [the complete formatting benchmark](qa/results-322/bench.tsv). Timings are paired Linux CLI samples, not Roblox Studio guarantees.
+See the [complete RC.4 benchmark results](qa/results-323/bench.tsv). Timings are paired Linux CLI samples, not Roblox Studio guarantees.
 
 ## API at a glance
 
@@ -331,10 +329,9 @@ See the [full API inventory](API.tsv), [exported signatures in the module](NanoN
 |---|---|
 | Counted runtime checks | 108,086,827 passed; 0 failed |
 | Precision categories | 144 / 144 passed |
-| Stock Luau 0.750 new strict solver | Passed; 0 diagnostics |
-| Stock Luau 0.750 old strict solver | Passed; 0 diagnostics |
+| Stock Luau 0.750 strict analyzers (both modes) | Passed; 0 diagnostics |
 | Native and bytecode compilation | Passed |
-| Existing runtime API entries | 372 preserved |
+| Runtime API entries verified | 372 |
 | Format-6 save fixture | 471 bits / 59 bytes |
 | Roblox Studio/live DataStore tests | Pending |
 
