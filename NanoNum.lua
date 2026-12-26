@@ -5375,7 +5375,8 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 	local function roundedPositive(value: number, decimalPlaces: number): number
 		local decimals: number = clamp(floor(decimalPlaces), 0, 12)
 		local scale: number = POW10_DECIMAL[decimals + 1]
-		return math.round(value * scale) / scale
+		if value * scale >= SAFE_INTEGER then return value end
+		return decimalUnits(value, scale) / scale
 	end
 	local function commaFiniteText(value: number, decimalPlaces: number): string?
 		local rounded: number = roundedPositive(value, decimalPlaces)
@@ -5740,7 +5741,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 			end
 			local magnitude: number = abs(n)
 			if magnitude == 0 then return "0" end
-			if kind == "standard" and magnitude >= 0.001 and magnitude < 1000000 then
+			if kind == "standard" and magnitude >= 1 and magnitude < 1000000 then
 				local body: string?
 				if precision <= 9 and magnitude == floor(magnitude) then
 					body = tostring(magnitude)
@@ -5768,6 +5769,10 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				else body = commaFiniteText(magnitude, precision) end
 				if body == nil then body = formatNormalParts(1, 6, precision, kind) end
 				return negative and "-" .. (body :: string) or (body :: string)
+			end
+			if kind ~= "scientific" and kind ~= "engineering" and kind ~= "exponent" and magnitude < 1000 then
+				local text: string = if magnitude < 1 then plainFiniteText(magnitude, precision) else shortNumber(roundedPositive(magnitude, precision), precision)
+				if magnitude < 1 or tonumber(text) ~= 1000 then return negative and "-" .. text or text end
 			end
 			local exponent: number = floor(log10(magnitude))
 			local mantissa: number = if exponent < -307 then (magnitude * 1e300) / 10 ^ (exponent + 300) else magnitude / 10 ^ exponent
@@ -5905,8 +5910,16 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 				return (if x<0 then "-" else "")..head..hundredths[cents-whole*100+1]
 			end
 		end
-		if x~=floor(x) then x=NanoNum.toNumber(NanoNum.round(x,p)) end
-		return groupedFiniteText(x :: number,p)
+		if x~=0 and abs(x)<1 and decimalPlaces==nil then
+			p=max(p,min(12,-floor(log10(abs(x)))+p))
+		end
+		if x~=0 and abs(x)<0.5/POW10_DECIMAL[p+1] and decimalPlaces==nil then
+			return formatCore(NanoNum.compile(value),resolvePrecision(nil),"scientific")
+		end
+		if abs(x)*POW10_DECIMAL[p+1]<SAFE_INTEGER then
+			x=(if x<0 then -1 else 1)*roundedPositive(abs(x),p)
+		end
+		return groupedFiniteText(x,p)
 	end
 	function NanoNum.formatPercent(value: MathValue, decimalPlaces: number?): string
 		return NanoNum.formatGrouped(NanoNum.mul(value,100),decimalPlaces).."%"
@@ -5984,7 +5997,7 @@ local FIXED_FORMATS = {"%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.6f", "
 					if p==2 then
 						local scale: number=if x>=10000 then 10000 elseif x>=1000 then 1000 else 100
 						local v: number=math.round(x/(scale/100))
-						if v>=1000 then return if scale==100 then "1e3" else "1e4" end
+						if v>=1000 then return if scale==100 then "1e3" elseif scale==1000 then "1e4" else "1e5" end
 						local slot: number=v+(if scale==10000 then 2000 elseif scale==1000 then 1000 else 0)
 						local hit=sciText[slot]
 						if hit~="" then return hit end
@@ -7836,36 +7849,36 @@ end)();
 			return text.."e"..exponential
 		end
 		local function enDisplay(value: MathValue,k: number,a: number,p: number,s: number,sign: string,short: boolean): string
-		local kind=abs(k)
-		local layer,top=0,a
-		if kind~=K_NUM and not (kind==K_LOG and abs(a)<1e10) then
-			local _sign: number
-			_sign,layer,top=enCoordinates(value)
-			if layer<0 then return (if k>0 and sign=="+" then "+" else "")..localized(NanoNum.toString(value),groupSep,decimalSep) end
-		end
-		if layer<2 then
-			if abs(k)==K_NUM and a>=0.001 and a<1000000 then
-				local q=significantPlaces(a,s,p)
-				local x=rounded(a,q)
-				if x~=0 and (s==0 or s-1-floor(log10(a))<=12) then return sign..fixed(x,q,true) end
+			local kind=abs(k)
+			local layer,top=0,a
+			if kind~=K_NUM and not (kind==K_LOG and abs(a)<1e10) then
+				local _sign: number
+				_sign,layer,top=enCoordinates(value)
+				if layer<0 then return (if k>0 and sign=="+" then "+" else "")..localized(NanoNum.toString(value),groupSep,decimalSep) end
 			end
-			local m,e=parts(if kind==K_NUM or kind==K_LOG then k elseif layer==0 then K_NUM else K_LOG,if kind==K_NUM or kind==K_LOG then a else top)
-			return sign..scientific(m,e,p,s,false,false,short)
+			if layer<2 then
+				if abs(k)==K_NUM and a>=0.001 and a<1000000 then
+					local q=significantPlaces(a,s,p)
+					local x=rounded(a,q)
+					if x~=0 and (s==0 or s-1-floor(log10(a))<=12) then return sign..fixed(x,q,true) end
+				end
+				local m,e=parts(if kind==K_NUM or kind==K_LOG then k elseif layer==0 then K_NUM else K_LOG,if kind==K_NUM or kind==K_LOG then a else top)
+				return sign..scientific(m,e,p,s,false,false,short)
+			end
+			local magnitude=abs(top)
+			local q=significantPlaces(magnitude,s,p)
+			magnitude=rounded(magnitude,q)
+			if magnitude>=1e10 and layer+1-layer==1 then
+				layer+=1
+				magnitude=10
+				q=significantPlaces(magnitude,s,p)
+			end
+			local layerText=if layer<=SAFE_INTEGER and layer==floor(layer) then toString(layer) else localized(format("%.17g",layer),groupSep,decimalSep)
+			return sign..(if top<0 then "1/" else "").."E("..layerText..")"..fixed(magnitude,q,false)
 		end
-		local magnitude=abs(top)
-		local q=significantPlaces(magnitude,s,p)
-		magnitude=rounded(magnitude,q)
-		if magnitude>=1e10 and layer+1-layer==1 then
-			layer+=1
-			magnitude=10
-			q=significantPlaces(magnitude,s,p)
-		end
-		local layerText=if layer<=SAFE_INTEGER and layer==floor(layer) then toString(layer) else localized(format("%.17g",layer),groupSep,decimalSep)
-		return sign..(if top<0 then "1/" else "").."E("..layerText..")"..fixed(magnitude,q,false)
-	end
-	type ProfileRender = (MathValue,number,number,string,boolean,boolean?,boolean?) -> string
-	local render: ProfileRender
-	local function tower(value: MathValue,kind: number,a: number,sign: string,p: number,s: number,short: boolean): string
+		type ProfileRender = (MathValue,number,number,string,boolean,boolean?,boolean?) -> string
+		local render: ProfileRender
+		local function tower(value: MathValue,kind: number,a: number,sign: string,p: number,s: number,short: boolean): string
 			local magnitude: MathValue=value
 			local reciprocal: boolean
 			local h: MathValue
@@ -7896,15 +7909,15 @@ end)();
 				exact=NanoNum.eq(NanoNum.tetrate10(h),magnitude)
 			end
 			local height: string
-		if exact then height=format("%.0f",n)
-		elseif s==0 and p<=8 and trim and groupSep=="," and decimalSep=="." and n>=1 and n<999.5 and suffixAt>=3 and sciAt>=3 then
-			height=NanoNum.formatAuto(n,p)
-		elseif n>0 and n<1000 and (n<1 or (suffixAt>=3 and sciAt>=3)) and (s==0 or s-1-floor(log10(n))<=12) then
-			local q=significantPlaces(n,s,p)
-			local x=rounded(n,q)
-			if x>0 and x<1000 then height=fixed(x,q,true)
+			if exact then height=format("%.0f",n)
+			elseif s==0 and p<=8 and trim and groupSep=="," and decimalSep=="." and n>=1 and n<999.5 and suffixAt>=3 and sciAt>=3 then
+				height=NanoNum.formatAuto(n,p)
+			elseif n>0 and n<1000 and (n<1 or (suffixAt>=3 and sciAt>=3)) and (s==0 or s-1-floor(log10(n))<=12) then
+				local q=significantPlaces(n,s,p)
+				local x=rounded(n,q)
+				if x>0 and x<1000 then height=fixed(x,q,true)
+				else height=(render :: ProfileRender)(h,p,s,if n<1 then "grouped" else "auto",short,true) end
 			else height=(render :: ProfileRender)(h,p,s,if n<1 then "grouped" else "auto",short,true) end
-		else height=(render :: ProfileRender)(h,p,s,if n<1 then "grouped" else "auto",short,true) end
 			local text="10 ↑↑ "..height
 			if reciprocal then text="1/("..text..")" end
 			return (if exact then "" else "≈")..sign..text
@@ -7947,7 +7960,7 @@ end)();
 			end
 			if chosen~="grouped" and e>=3 then
 				local g=floor(e/3)
-				local x=m*10^(e-g*3)
+				local x=if kind==K_NUM and g*3<=22 then a/POW10_DECIMAL[g*3+1] else m*10^(e-g*3)
 				local q=significantPlaces(x,s,p)
 				x=rounded(x,q)
 				if x>=1000 then x/=1000;g+=1;q=significantPlaces(x,s,p) end
@@ -7967,10 +7980,10 @@ end)();
 			if fastGame then
 				local n=directFiniteNumber(value)
 				if n~=nil and abs(n)>=1 and abs(n)<999999.5 then
-				local text: string=NanoNum.formatAuto(n,2)
-				if forcePlus and n>0 then return "+"..text end
-				return text
-			end
+					local text: string=NanoNum.formatAuto(n,2)
+					if forcePlus and n>0 then return "+"..text end
+					return text
+				end
 			end
 			local text=render(value,dp,sig,style,compactEnabled,nil,forcePlus)
 			if maxChars==0 or fits(text) then return text end
